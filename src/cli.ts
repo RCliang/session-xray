@@ -15,7 +15,9 @@ interface CliOptions {
   days: number;
   lang: ReportLang;
   out: string;
-  cwd: string;
+  projectPaths: string[];
+  projectsDir?: string;
+  includeBuiltin: boolean;
   demo: boolean;
   json: boolean;
   open: boolean;
@@ -27,7 +29,8 @@ function parseArgs(argv: string[]): CliOptions {
     days: 30,
     lang: 'en',
     out: path.resolve(process.cwd(), 'session-xray-report.html'),
-    cwd: process.cwd(),
+    projectPaths: [],
+    includeBuiltin: false,
     demo: false,
     json: false,
     open: false,
@@ -45,9 +48,14 @@ function parseArgs(argv: string[]): CliOptions {
     } else if (arg === '--out' || arg === '-o') {
       const val = argv[++i];
       if (val) opts.out = path.resolve(process.cwd(), val);
-    } else if (arg === '--cwd') {
+    } else if (arg === '--project' || arg === '-p' || arg === '--cwd') {
       const val = argv[++i];
-      if (val) opts.cwd = path.resolve(val);
+      if (val) opts.projectPaths.push(path.resolve(val));
+    } else if (arg === '--projects-dir') {
+      const val = argv[++i];
+      if (val) opts.projectsDir = path.resolve(val);
+    } else if (arg === '--include-builtin') {
+      opts.includeBuiltin = true;
     } else if (arg === '--demo') {
       opts.demo = true;
     } else if (arg === '--json') {
@@ -56,7 +64,14 @@ function parseArgs(argv: string[]): CliOptions {
       opts.open = true;
     } else if (arg === '--help' || arg === '-h') {
       opts.help = true;
+    } else if (!arg.startsWith('-')) {
+      // Positional argument treated as a target project directory
+      opts.projectPaths.push(path.resolve(arg));
     }
+  }
+
+  if (opts.projectPaths.length === 0) {
+    opts.projectPaths.push(process.cwd());
   }
 
   return opts;
@@ -67,17 +82,25 @@ function printHelp() {
 agents-xray — X-ray your AI coding agent sessions & expose zombie skills
 
 Usage:
-  npx agents-xray [options]
+  npx agents-xray [project-dir] [options]
 
 Options:
-  -d, --days <n>     Number of past days to analyze (default: 30)
-  -l, --lang <en|zh> Default report language: en or zh (default: en; switchable in UI)
-  -o, --out <path>   Output HTML report path (default: ./session-xray-report.html)
-      --cwd <dir>    Workspace directory to scan for local skills/MCPs
-      --demo         Generate a realistic demo report without reading local logs
-      --json         Print JSON summary to stdout instead of writing HTML
-      --open         Open the generated HTML report in your default browser
-  -h, --help         Show this help message
+  -p, --project <dir>    Project directory to scan alongside global skills (repeatable)
+      --projects-dir <d> Scan all child project folders inside a workspace directory
+      --include-builtin  Include built-in/default agent skills (excluded by default)
+  -d, --days <n>         Number of past days to analyze (default: 30)
+  -l, --lang <en|zh>     Default report language: en or zh (default: en; switchable in UI)
+  -o, --out <path>       Output HTML report path (default: ./session-xray-report.html)
+      --demo             Generate a realistic demo report without reading local logs
+      --json             Print JSON summary to stdout instead of writing HTML
+      --open             Open the generated HTML report in your default browser
+  -h, --help             Show this help message
+
+Examples:
+  npx agents-xray --open
+  npx agents-xray E:\\project\\my-app --open
+  npx agents-xray -p ./repo-a -p ./repo-b --open
+  npx agents-xray --projects-dir E:\\project --open
 `);
 }
 
@@ -98,16 +121,22 @@ function main() {
     process.exit(0);
   }
 
+  const primaryWorkspace = opts.projectPaths[0];
+
   const analyzeInput = opts.demo
-    ? { ...buildDemoInput(opts.days, opts.cwd), lang: opts.lang }
+    ? { ...buildDemoInput(opts.days, primaryWorkspace), lang: opts.lang }
     : (() => {
-        const skills = scanInstalledSkills(opts.cwd);
-        const mcps = scanConfiguredMcps(opts.cwd);
+        const skills = scanInstalledSkills({
+          projectPaths: opts.projectPaths,
+          projectsDir: opts.projectsDir,
+          includeBuiltin: opts.includeBuiltin,
+        });
+        const mcps = scanConfiguredMcps(opts.projectPaths);
         const { sessions, agentsDetected } = collectAllSessions(opts.days);
         return {
           days: opts.days,
           lang: opts.lang,
-          workspacePath: opts.cwd,
+          workspacePath: primaryWorkspace,
           isDemo: false,
           agentsDetected,
           skills,
@@ -128,19 +157,29 @@ function main() {
   fs.writeFileSync(opts.out, html, 'utf-8');
 
   const s = report.summary;
+  const globalCount = report.skills.filter((sk) => sk.scope === 'global').length;
+  const projectCount = report.skills.filter((sk) => sk.scope === 'workspace').length;
+
   console.log('');
   console.log('=== Session X-Ray Summary ===');
   console.log(`Health Score   : ${s.healthScore}/100 (${s.healthGrade})`);
   console.log(`Sessions/Turns : ${s.totalSessions} sessions · ${s.totalTurns} turns (last ${report.daysAnalyzed}d)`);
-  console.log(`Skills Audited : ${s.totalSkills} total | 🔥 ${s.hotSkills} hot | 💤 ${s.warmSkills} warm | 🧟 ${s.zombieSkills} zombie`);
+  console.log(
+    `Skills Audited : ${s.totalSkills} total (${globalCount} global · ${projectCount} project) | 🔥 ${s.hotSkills} hot | 💤 ${s.warmSkills} warm | 🧟 ${s.zombieSkills} zombie`,
+  );
   if (s.unhobbleFlaggedSkills > 0) {
-    console.log(`Unhobble Lint  : ⚠️ ${s.unhobbleFlaggedSkills} skills contain outdated prompt constraints (shouting/legacy tags/oversized)`);
+    console.log(
+      `Unhobble Lint  : ⚠️ ${s.unhobbleFlaggedSkills} skills contain outdated prompt constraints (shouting/legacy tags/oversized)`,
+    );
   }
   console.log(
     `Zombie Tax     : ${formatTokens(s.zombiePromptTokensPerTurn)} tok/turn (~${formatTokens(s.zombieMonthlyWastedTokens)} tok wasted over ${report.daysAnalyzed}d)`,
   );
   if (s.totalMcps > 0) {
     console.log(`MCP Servers    : ${s.totalMcps} configured | 🧟 ${s.zombieMcps} unused`);
+  }
+  if (!opts.includeBuiltin && !opts.demo) {
+    console.log('Scope Note     : Built-in/default agent skills excluded (pass --include-builtin to show)');
   }
   console.log(`HTML Report    : ${opts.out}`);
   console.log('');

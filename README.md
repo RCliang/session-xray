@@ -70,18 +70,26 @@ flowchart LR
 ### 1. Run via `npx` (No installation required)
 
 ```bash
-# Audit your real local sessions & skills (last 30 days) and open the HTML report
+# Audit global skills + current project (walks up to Git root) and open the HTML report
 npx agents-xray --open
+
+# Audit global skills + a specific project directory
+npx agents-xray /path/to/your-repo --open
+
+# Audit global skills + ALL project repos under a parent workspace directory
+npx agents-xray --projects-dir /path/to/projects --open
 
 # Preview immediately with realistic demo data
 npx agents-xray --demo --open
 
-# Customize lookback window, default language (en | zh), workspace, or output path
-npx agents-xray --days 14 --lang zh --cwd /path/to/repo --out ./my-xray.html
+# Customize lookback window, default language (en | zh), or output path
+npx agents-xray --days 14 --lang zh -p /path/to/repo --out ./my-xray.html
 
 # Output structured JSON to stdout (great for scripting / CI)
 npx agents-xray --json
 ```
+
+> Built-in / default skills shipped by agent runtimes (e.g. Codex `.system` or Antigravity `builtin` skills) are **automatically excluded** so only your own installed skills are audited. Pass `--include-builtin` if you want to inspect them too.
 
 #### Terminal Output Preview
 

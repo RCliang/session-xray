@@ -13,7 +13,8 @@ interface McpConfigTarget {
 // Conservative average schema tokens injected into system prompt per MCP server (~6 tools x ~180 tokens)
 const DEFAULT_MCP_SCHEMA_TOKENS = 1100;
 
-export function scanConfiguredMcps(workspacePath: string): McpServerInfo[] {
+export function scanConfiguredMcps(workspaceOrPaths: string | string[]): McpServerInfo[] {
+  const projectPaths = Array.isArray(workspaceOrPaths) ? workspaceOrPaths : [workspaceOrPaths];
   const home = os.homedir();
   const targets: McpConfigTarget[] = [
     { filePath: path.join(home, '.claude.json'), source: 'Claude Code (~/.claude.json)', format: 'json' },
@@ -23,14 +24,20 @@ export function scanConfiguredMcps(workspacePath: string): McpServerInfo[] {
     { filePath: path.join(home, '.gemini', 'antigravity', 'mcp_config.json'), source: 'Antigravity', format: 'json' },
   ];
 
-  // Also walk up from workspacePath to git root to find project-level .mcp.json
-  for (const dir of collectAncestorProjectDirs(workspacePath)) {
-    const projectName = path.basename(dir) || dir;
-    targets.push({
-      filePath: path.join(dir, '.mcp.json'),
-      source: `Project: ${projectName} (.mcp.json)`,
-      format: 'json',
-    });
+  // Also walk up from each projectPath to git root to find project-level .mcp.json
+  const seenDirs = new Set<string>();
+  for (const projPath of projectPaths) {
+    for (const dir of collectAncestorProjectDirs(projPath)) {
+      const key = dir.toLowerCase();
+      if (seenDirs.has(key)) continue;
+      seenDirs.add(key);
+      const projectName = path.basename(dir) || dir;
+      targets.push({
+        filePath: path.join(dir, '.mcp.json'),
+        source: `Project: ${projectName} (.mcp.json)`,
+        format: 'json',
+      });
+    }
   }
 
   const seen = new Set<string>();

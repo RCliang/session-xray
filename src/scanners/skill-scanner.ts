@@ -13,17 +13,62 @@ interface SkillRoot {
   projectName?: string;
 }
 
+export interface SkillScanOptions {
+  /** One or more project directories to scan (each walks up to its Git root) */
+  projectPaths: string[];
+  /** Optional parent directory containing multiple project folders (1-level scan) */
+  projectsDir?: string;
+  /** Include agent built-in / bundled system skills (default: false) */
+  includeBuiltin?: boolean;
+}
+
 const WORKSPACE_SKILL_SUBDIRS = [
   ['.agents', 'skills'],
   ['.claude', 'skills'],
   ['.codex', 'skills'],
   ['.cursor', 'skills'],
+  ['.dsh', 'skills'],
+  ['.zcode', 'skills'],
 ];
+
+/**
+ * Path segments indicating built-in / bundled skills shipped with an agent runtime
+ * rather than user-installed skills.
+ */
+const BUILTIN_PATH_MARKERS = [
+  '/builtin/',
+  '/.system/',
+  '/system-skills/',
+  '/bundled/',
+  '/default-skills/',
+  '/config/plugins/',
+];
+
+/**
+ * Well-known default system skill folder names bundled inside agent home directories
+ * (only excluded when found under global scope, never when explicitly placed in a project).
+ */
+const BUILTIN_GLOBAL_SKILL_NAMES = new Set([
+  'skill-creator',
+  'skill-installer',
+  'agy-customizations',
+  'antigravity-guide',
+  'automation',
+  'conversations',
+  'generative_ui',
+  'mcp-app-development',
+  'migrate-agent-settings',
+  'migrate-workflows',
+  'plugin',
+  'run-workflow',
+  'swarm_monitor',
+  'swarm_pane',
+  'ui-plugin-navigation',
+]);
 
 /**
  * Walks up from startDir to the nearest Git root (.git) — stopping before the user's home directory
  * so global skills (~/.claude/skills etc.) are never misclassified as workspace skills.
- * Returns directories from closest (startDir) up to project root (supports monorepos & nested subdirs).
  */
 export function collectAncestorProjectDirs(startDir: string): string[] {
   const home = path.resolve(os.homedir()).toLowerCase();
@@ -36,7 +81,6 @@ export function collectAncestorProjectDirs(startDir: string): string[] {
 
     dirs.push(current);
 
-    // Stop after including the Git repository root
     if (safeExists(path.join(current, '.git'))) {
       break;
     }
@@ -49,7 +93,41 @@ export function collectAncestorProjectDirs(startDir: string): string[] {
   return dirs;
 }
 
-export function getSkillSearchRoots(workspacePath: string): SkillRoot[] {
+function expandProjectDirs(projectPaths: string[], projectsDir?: string): string[] {
+  const dirs = new Set<string>();
+
+  for (const p of projectPaths) {
+    if (!p) continue;
+    for (const anc of collectAncestorProjectDirs(p)) {
+      dirs.add(anc);
+    }
+  }
+
+  if (projectsDir && safeExists(projectsDir)) {
+    try {
+      const entries = fs.readdirSync(projectsDir, { withFileTypes: true });
+      for (const entry of entries) {
+        if (!entry.isDirectory() || entry.name.startsWith('.') || entry.name === 'node_modules') {
+          continue;
+        }
+        dirs.add(path.join(projectsDir, entry.name));
+      }
+    } catch {
+      // Ignore unreadable parent directory
+    }
+  }
+
+  return [...dirs];
+}
+
+export function getSkillSearchRoots(
+  workspaceOrOptions: string | SkillScanOptions,
+): SkillRoot[] {
+  const opts: SkillScanOptions =
+    typeof workspaceOrOptions === 'string'
+      ? { projectPaths: [workspaceOrOptions] }
+      : workspaceOrOptions;
+
   const home = os.homedir();
   const roots: SkillRoot[] = [
     { dir: path.join(home, '.agents', 'skills'), source: '~/.agents/skills', scope: 'global' },
@@ -62,20 +140,20 @@ export function getSkillSearchRoots(workspacePath: string): SkillRoot[] {
     { dir: path.join(home, '.gemini', 'antigravity', 'skills'), source: '~/.gemini/antigravity/skills', scope: 'global' },
   ];
 
-  const ancestorDirs = collectAncestorProjectDirs(workspacePath);
-  const topProjectRoot = ancestorDirs[ancestorDirs.length - 1];
+  const projectDirs = expandProjectDirs(opts.projectPaths, opts.projectsDir);
+  const seenRoots = new Set<string>();
 
-  for (const dir of ancestorDirs) {
+  for (const dir of projectDirs) {
     const projectName = path.basename(dir) || dir;
-    const isSubdir = topProjectRoot && dir !== topProjectRoot;
-    const relPrefix = isSubdir
-      ? path.relative(topProjectRoot, dir).replace(/\\/g, '/')
-      : projectName;
-
     for (const [dotDir, sub] of WORKSPACE_SKILL_SUBDIRS) {
+      const candidate = path.join(dir, dotDir, sub);
+      const key = candidate.toLowerCase();
+      if (seenRoots.has(key)) continue;
+      seenRoots.add(key);
+
       roots.push({
-        dir: path.join(dir, dotDir, sub),
-        source: `${relPrefix}/${dotDir}/${sub}`,
+        dir: candidate,
+        source: `${projectName}/${dotDir}/${sub}`,
         scope: 'workspace',
         projectRoot: dir,
         projectName,
@@ -86,8 +164,26 @@ export function getSkillSearchRoots(workspacePath: string): SkillRoot[] {
   return roots;
 }
 
-export function scanInstalledSkills(workspacePath: string): SkillInfo[] {
-  const roots = getSkillSearchRoots(workspacePath);
+export function isBuiltinSkill(realPath: string, name: string, scope: 'global' | 'workspace'): boolean {
+  const normalized = realPath.replace(/\\/g, '/').toLowerCase();
+  if (BUILTIN_PATH_MARKERS.some((marker) => normalized.includes(marker))) {
+    return true;
+  }
+  if (scope === 'global' && BUILTIN_GLOBAL_SKILL_NAMES.has(name.toLowerCase())) {
+    return true;
+  }
+  return false;
+}
+
+export function scanInstalledSkills(
+  workspaceOrOptions: string | SkillScanOptions,
+): SkillInfo[] {
+  const opts: SkillScanOptions =
+    typeof workspaceOrOptions === 'string'
+      ? { projectPaths: [workspaceOrOptions] }
+      : workspaceOrOptions;
+
+  const roots = getSkillSearchRoots(opts);
   const seenPaths = new Set<string>();
   const skills: SkillInfo[] = [];
 
@@ -102,7 +198,6 @@ export function scanInstalledSkills(workspacePath: string): SkillInfo[] {
     }
 
     for (const entry of entries) {
-      // Skip hidden/archived/backup folders
       if (entry.name.startsWith('.') || entry.name.startsWith('_disabled')) {
         continue;
       }
@@ -119,7 +214,6 @@ export function scanInstalledSkills(workspacePath: string): SkillInfo[] {
       }
 
       if (seenPaths.has(realPath.toLowerCase())) continue;
-      seenPaths.add(realPath.toLowerCase());
 
       try {
         const content = fs.readFileSync(skillFile, 'utf-8');
@@ -127,9 +221,13 @@ export function scanInstalledSkills(workspacePath: string): SkillInfo[] {
         const parsed = parseFrontmatter(content);
 
         const name = (parsed.name || entry.name).trim();
+        if (!opts.includeBuiltin && isBuiltinSkill(realPath, name, root.scope)) {
+          continue;
+        }
+
+        seenPaths.add(realPath.toLowerCase());
         const description = (parsed.description || extractFirstParagraph(parsed.body)).trim();
 
-        // System prompt injects `- <name> (<path>): <description>` on every single turn
         const injectedLine = `- ${name} (${skillFile}): ${description}`;
         const promptTokens = estimateTokens(injectedLine);
         const fullTokens = estimateTokens(content);
@@ -182,7 +280,6 @@ function extractFirstParagraph(markdown: string): string {
 export function lintSkillUnhobble(content: string, fullTokens: number): UnhobbleWarning[] {
   const warnings: UnhobbleWarning[] = [];
 
-  // 1. Excessive shouting directives (IMPORTANT / MUST / CRITICAL / NEVER / ALWAYS / MANDATORY)
   const shoutingMatches = content.match(
     /\b(?:IMPORTANT|MUST|CRITICAL|ALWAYS|NEVER|MANDATORY)\b|绝对不要|必须严格|务必注意|严禁/g,
   );
@@ -191,7 +288,6 @@ export function lintSkillUnhobble(content: string, fullTokens: number): Unhobble
     warnings.push({ code: 'shouting_directives', count: shoutingCount });
   }
 
-  // 2. Legacy hand-written thinking tags / dedicated think tool instructions
   const thinkingMatches = content.match(
     /<(?:brainstorm|thinking|scratchpad|reflection)>|\buse the think tool\b/gi,
   );
@@ -199,7 +295,6 @@ export function lintSkillUnhobble(content: string, fullTokens: number): Unhobble
     warnings.push({ code: 'legacy_thinking_tags', count: thinkingMatches.length });
   }
 
-  // 3. Redundant self-check / every-step reviewer slogans
   const recheckMatches = content.match(
     /\b(?:double[- ]check before|verify every step|check your work again|review every tool call)\b|每一步都检查|提交前请再核对一遍|每步审查/gi,
   );
@@ -207,7 +302,6 @@ export function lintSkillUnhobble(content: string, fullTokens: number): Unhobble
     warnings.push({ code: 'forced_recheck', count: recheckMatches.length });
   }
 
-  // 4. Oversized monolithic SKILL.md body (>= 3,500 tokens)
   if (fullTokens >= 3500) {
     warnings.push({ code: 'oversized_body', count: fullTokens });
   }
