@@ -13,7 +13,11 @@
 <br />
 
 ```bash
+# Run directly via npx
 npx agents-xray --open
+
+# Or install directly as an Agent Skill (Claude Code / Codex / Cursor / Antigravity)
+npx skills add RCliang/session-xray
 ```
 
 <br />
@@ -116,16 +120,22 @@ HTML Report    : ./session-xray-report.html
 This repository ships with a standard [`SKILL.md`](./SKILL.md) at the repo root, so users can install it directly as a Skill in one command:
 
 ```bash
-# Install via the skills CLI (works with Claude Code, Codex, Cursor, Antigravity, etc.)
+# Option A: Install via the skills CLI (recommended, cross-agent)
 npx skills add RCliang/session-xray
 
-# Or clone manually into your global skills folder
+# Option B: Clone manually into your global skills folder
 git clone https://github.com/RCliang/session-xray.git ~/.agents/skills/session-xray
+
+# Option C: Clone directly for Claude Code
+git clone https://github.com/RCliang/session-xray.git ~/.claude/skills/session-xray
 ```
 
-Once installed, simply ask your coding agent:
+Once installed, simply trigger it with natural language inside your coding agent:
 
-> *"Run a session x-ray on my last 30 days and tell me which skills I should clean up."*
+- **English**: *"Run a session x-ray on my last 30 days and tell me which skills I should clean up."*
+- **中文**: *“帮我做一次 session 体检，看看哪些 skill 该清理了。”*
+
+Your agent will automatically run `npx -y agents-xray`, summarize your Health Score, zombie skills, Unhobble Lint warnings, and context bloat offenders, and hand you the clickable HTML report.
 
 ---
 
