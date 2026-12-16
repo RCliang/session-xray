@@ -1,0 +1,143 @@
+<div align="center">
+
+# 🩻 Session X-Ray
+
+**X-ray your AI coding agent sessions: expose zombie skills silently burning your system prompt every turn, catch compound context bloat, and generate safe reversible cleanup commands.**
+
+[![Zero Runtime Dependencies](https://img.shields.io/badge/dependencies-0-34d399?style=flat-square)](#)
+[![100% Local & Offline](https://img.shields.io/badge/privacy-100%25%20local%20%26%20offline-38bdf8?style=flat-square)](#)
+[![Node.js >=18](https://img.shields.io/badge/node-%3E%3D18-6366f1?style=flat-square)](#)
+[![Bilingual UI](https://img.shields.io/badge/UI-EN%20%2F%20%E4%B8%AD%E6%96%87-a78bfa?style=flat-square)](#)
+[![License: MIT](https://img.shields.io/badge/license-MIT-fbbf24?style=flat-square)](LICENSE)
+
+<br />
+
+```bash
+npx session-xray --open
+```
+
+<br />
+
+<img src="./docs/assets/report-hero.png" alt="Session X-Ray Interactive Report Preview" width="100%" />
+
+</div>
+
+---
+
+## 💡 Why Session X-Ray?
+
+Heavy **Claude Code**, **Codex CLI**, **Cursor**, and **Antigravity** users suffer from **Skill Hoarding Syndrome**:
+
+1. **🧟 The Zombie Skill Tax**: You install 40+ skills from GitHub, actually use 5 of them, and the other 35 *"zombie skills"* keep injecting their `name + description` into your system prompt on **every single turn** — silently burning hundreds of thousands of input tokens and degrading skill routing.
+2. **💥 Compound Context Bloat**: One giant `npm test --verbose` log or `package-lock.json` read on Turn 3 doesn't just cost 10k tokens once — it gets **re-billed across the next 25 turns** (`10k × 25 = 250k tokens`).
+3. **🔌 Unused MCP Schema Bloat**: Configured MCP servers you never call still inject thousands of tokens of tool JSON schemas into every conversation.
+
+**Session X-Ray** audits your local skills, MCP configs, and agent session logs **100% offline** (zero data leaves your machine), then generates a **single-file interactive HTML report** where you can check off zombie skills and copy a **reversible** archive command.
+
+---
+
+## ✨ Key Features
+
+| Feature | What it does |
+| :--- | :--- |
+| **🧟 Zombie Skill Hunter** | Cross-references all installed `SKILL.md` files against real session logs to separate **🔥 Hot**, **💤 Warm**, **🐘 Bloated**, and **🧟 Zombie (0 calls)** skills. |
+| **⚠️ Unhobble Lint (Outdated Constraint Scanner)** | Inspired by Anthropic's *Unhobbling agent harnesses* — statically flags `SKILL.md` files packed with excessive `MUST/CRITICAL` shouting, legacy `<thinking>` tags, redundant self-check slogans, or oversized bodies (>3.5k tok). |
+| **🌐 Global vs 📁 Project Scopes** | Walks upward from your current subdirectory to the Git root (`.git`) so nested monorepos work seamlessly. Clearly tags Global vs Project skills and archives them to separate `_disabled_skills/` folders. |
+| **🧹 Safe Reversible Cleanup** | Check boxes in the HTML report to see **live per-turn & monthly token savings**, then copy a one-click **PowerShell** or **Bash/Zsh** `mv` archive script (never `rm -rf`). |
+| **💥 Compound Bloat Waterfall** | Ranks oversized tool outputs by true compound cost (`outputTokens × remainingTurns`) so you immediately see what blew up your context window. |
+| **🛡️ Auto `.claudeignore` / `.agentsignore`** | Detects giant lockfiles & build artifacts that triggered real bloat and generates a ready-to-paste ignore file. |
+| **📸 One-Click Share Card PNG** | Exports a 1200×630 dark-mode summary card directly from your browser (zero server needed) for sharing on X / Reddit / team chat. |
+| **🔌 MCP Overhead Audit** | Detects configured MCP servers with 0 calls that still inject tool schemas every turn. |
+| **🌍 Instant EN / 中文 Toggle** | Defaults to English (`--lang en`) with a live **EN / 中文** switcher right in the report header. |
+
+---
+
+## 🏗️ How It Works
+
+```mermaid
+flowchart LR
+    A["📂 Installed Skills<br/>~/.agents, ~/.claude, ~/.codex<br/>+ Git-root upward scan"] --> D["⚙️ Session X-Ray Analyzer<br/>100% Local · Zero Deps"]
+    B["🔌 MCP Configs<br/>claude.json, cursor/mcp.json<br/>codex/config.toml, .mcp.json"] --> D
+    C["📜 Agent Session Logs<br/>Claude Code · Codex · Cursor<br/>OpenCode · DSH · ZCode · Antigravity"] --> D
+    D --> E["📊 Single-File HTML Report<br/>Health Score · Zombie Cleanup<br/>Compound Bloat Waterfall"]
+    D --> F["💻 Terminal Summary / JSON<br/>CI & Agent Skill Friendly"]
+```
+
+---
+
+## 🚀 Quick Start
+
+### 1. Run via `npx` (No installation required)
+
+```bash
+# Audit your real local sessions & skills (last 30 days) and open the HTML report
+npx session-xray --open
+
+# Preview immediately with realistic demo data
+npx session-xray --demo --open
+
+# Customize lookback window, default language (en | zh), workspace, or output path
+npx session-xray --days 14 --lang zh --cwd /path/to/repo --out ./my-xray.html
+
+# Output structured JSON to stdout (great for scripting / CI)
+npx session-xray --json
+```
+
+#### Terminal Output Preview
+
+```text
+=== Session X-Ray Summary ===
+Health Score   : 28/100 (D · Context Black Hole)
+Sessions/Turns : 18 sessions · 342 turns (last 30d)
+Skills Audited : 13 total | 🔥 2 hot | 💤 2 warm | 🧟 8 zombie
+Zombie Tax     : 875 tok/turn (~299.3k tok wasted over 30d)
+MCP Servers    : 3 configured | 🧟 2 unused
+HTML Report    : ./session-xray-report.html
+```
+
+<details>
+<summary><b>📸 Click to view the full interactive report screenshot (Cleanup Drawer + Bloat Waterfall + MCP Audit)</b></summary>
+<br />
+<img src="./docs/assets/report-full.png" alt="Session X-Ray Full Report Screenshot" width="100%" />
+</details>
+
+---
+
+### 2. Install as an Agent Skill
+
+This repository ships with a standard [`SKILL.md`](./SKILL.md). Copy it into `~/.agents/skills/session-xray/` or `~/.claude/skills/session-xray/`, then simply ask your coding agent:
+
+> *"Run a session x-ray on my last 30 days and tell me which skills I should clean up."*
+
+---
+
+## 🧩 Supported Agents & Adapters
+
+| Agent | Session Log Path | Status |
+| :--- | :--- | :--- |
+| **Claude Code** | `~/.claude/projects/**/*.jsonl` | ✅ Built-in |
+| **Codex CLI** | `~/.codex/sessions/**/*.jsonl` | ✅ Built-in |
+| **Cursor** | `~/.cursor/projects/*/agent-transcripts/*.jsonl` | ✅ Built-in |
+| **OpenCode** | `~/.local/share/opencode/storage/` (`%LOCALAPPDATA%/opencode/storage`) | ✅ Built-in |
+| **DSH (DeepSeek Harness)** | `$DSH_HOME/sessions/**/session*.jsonl(.zstd)` | ✅ Built-in |
+| **ZCode** | `~/.zcode/**/*.jsonl` | ✅ Built-in |
+| **Antigravity** | `~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl` | ✅ Built-in |
+| **Gemini CLI / Windsurf / More** | PRs welcome! | 🚧 Roadmap |
+
+Want to add support for your favorite agent? Implement the lightweight `SessionAdapter` interface in [`src/adapters/base.ts`](./src/adapters/base.ts) and register it in [`src/adapters/index.ts`](./src/adapters/index.ts).
+
+---
+
+## 🛠️ Local Development
+
+```bash
+git clone https://github.com/RCliang/session-xray.git
+cd session-xray
+npm install
+npm run build
+npm run demo
+```
+
+## 📄 License
+
+MIT

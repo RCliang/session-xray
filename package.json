@@ -1,0 +1,48 @@
+{
+  "name": "session-xray",
+  "version": "0.1.0",
+  "description": "X-ray your AI coding agent sessions: expose zombie skills eating your system prompt, find context bloat offenders, and generate safe cleanup commands.",
+  "type": "module",
+  "main": "dist/index.js",
+  "bin": {
+    "session-xray": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "SKILL.md",
+    "README.md",
+    "LICENSE"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/RCliang/session-xray.git"
+  },
+  "homepage": "https://github.com/RCliang/session-xray#readme",
+  "bugs": {
+    "url": "https://github.com/RCliang/session-xray/issues"
+  },
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "start": "node dist/cli.js",
+    "demo": "node dist/cli.js --demo --out ./demo-report.html"
+  },
+  "keywords": [
+    "ai-agent",
+    "claude-code",
+    "codex",
+    "agent-skills",
+    "mcp",
+    "context-window",
+    "token-optimization",
+    "devtools"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  }
+}
