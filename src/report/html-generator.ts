@@ -546,8 +546,8 @@ export function generateHtmlReport(report: XrayReport): string {
         cardZombie: 'ZOMBIE SKILLS',
         cardWaste: 'WASTED INPUT TOKENS',
         cardBloat: 'COMPOUND BLOAT',
-        cardCta: 'Run yours locally: npx session-xray --open',
-        footer: 'Generated locally by <b>session-xray</b> · 100% offline · Zero data leaves your machine',
+        cardCta: 'Run yours locally: npx agents-xray --open',
+        footer: 'Generated locally by <b>agents-xray</b> · 100% offline · Zero data leaves your machine',
         grades: {
           S: 'S · Context Minimalist',
           A: 'A · Tidy Workspace',
@@ -643,8 +643,8 @@ export function generateHtmlReport(report: XrayReport): string {
         cardZombie: '僵尸 SKILL',
         cardWaste: '累计空烧 TOKEN',
         cardBloat: '上下文膨胀复利',
-        cardCta: '一行命令体验: npx session-xray --open',
-        footer: '由 <b>session-xray</b> 在本地生成 · 100% 离线运行 · 数据绝不上传',
+        cardCta: '一行命令体验: npx agents-xray --open',
+        footer: '由 <b>agents-xray</b> 在本地生成 · 100% 离线运行 · 数据绝不上传',
         grades: {
           S: 'S · 极简狙击手',
           A: 'A · 整洁工程师',

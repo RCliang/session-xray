@@ -13,7 +13,7 @@
 <br />
 
 ```bash
-npx session-xray --open
+npx agents-xray --open
 ```
 
 <br />
@@ -71,16 +71,16 @@ flowchart LR
 
 ```bash
 # Audit your real local sessions & skills (last 30 days) and open the HTML report
-npx session-xray --open
+npx agents-xray --open
 
 # Preview immediately with realistic demo data
-npx session-xray --demo --open
+npx agents-xray --demo --open
 
 # Customize lookback window, default language (en | zh), workspace, or output path
-npx session-xray --days 14 --lang zh --cwd /path/to/repo --out ./my-xray.html
+npx agents-xray --days 14 --lang zh --cwd /path/to/repo --out ./my-xray.html
 
 # Output structured JSON to stdout (great for scripting / CI)
-npx session-xray --json
+npx agents-xray --json
 ```
 
 #### Terminal Output Preview

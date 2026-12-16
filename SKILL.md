@@ -11,7 +11,7 @@ Run a local, 100% offline health check on the user's AI coding agent sessions, i
 
 1. Run the CLI from the current workspace:
    ```bash
-   npx session-xray --days 30 --out ./session-xray-report.html
+   npx agents-xray --days 30 --out ./session-xray-report.html
    ```
    (If developing locally inside the `session-xray` repository, run `node dist/cli.js --days 30 --out ./session-xray-report.html`.)
 2. Read the stdout summary (or re-run with `--json` if you need exact structured fields).

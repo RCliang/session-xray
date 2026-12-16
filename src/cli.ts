@@ -64,10 +64,10 @@ function parseArgs(argv: string[]): CliOptions {
 
 function printHelp() {
   console.log(`
-session-xray — X-ray your AI coding agent sessions & expose zombie skills
+agents-xray — X-ray your AI coding agent sessions & expose zombie skills
 
 Usage:
-  npx session-xray [options]
+  npx agents-xray [options]
 
 Options:
   -d, --days <n>     Number of past days to analyze (default: 30)

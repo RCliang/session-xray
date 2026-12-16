@@ -1,11 +1,14 @@
 {
-  "name": "session-xray",
+  "name": "agents-xray",
   "version": "0.1.0",
   "description": "X-ray your AI coding agent sessions: expose zombie skills eating your system prompt, find context bloat offenders, and generate safe cleanup commands.",
   "type": "module",
   "main": "dist/index.js",
   "bin": {
-    "session-xray": "./dist/cli.js"
+    "agents-xray": "./dist/cli.js"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/"
   },
   "files": [
     "dist",
