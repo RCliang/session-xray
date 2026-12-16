@@ -9,15 +9,17 @@ Run a local, 100% offline health check on the user's AI coding agent sessions, i
 
 ## Workflow
 
-1. Run the CLI from the current workspace:
+1. Run the CLI from the current workspace (always pass `-y` so `npx` never blocks on an interactive prompt):
    ```bash
-   npx agents-xray --days 30 --out ./session-xray-report.html
+   npx -y agents-xray --days 30 --out ./session-xray-report.html
    ```
-   (If developing locally inside the `session-xray` repository, run `node dist/cli.js --days 30 --out ./session-xray-report.html`.)
+   - If the user asks in Chinese, append `--lang zh`.
+   - If the user specifies another project path, pass it as a positional arg (`npx -y agents-xray /path/to/repo --out ./session-xray-report.html`), or use `--projects-dir /path/to/workspace` to scan all repos in a parent folder.
+   - If running locally inside the `session-xray` repository before publish, run `node dist/cli.js` instead of `npx -y agents-xray`.
 2. Read the stdout summary (or re-run with `--json` if you need exact structured fields).
 3. Present a concise 4-line summary to the user:
    - Overall Health Score & Grade
-   - How many **Zombie Skills** (0 calls) and **Bloated Descriptions** were found, plus estimated wasted tokens
-   - Top 1–2 **Context Bloat Offenders** (large tool outputs billed repeatedly across turns)
+   - How many **Zombie Skills** (0 calls), **Bloated Descriptions**, and **Unhobble Lint** outdated-constraint warnings were found, plus estimated wasted tokens
+   - Top 1–2 **Context Bloat Offenders** (large tool outputs billed repeatedly across turns) & suggested `.claudeignore` rules
    - Clickable path to `./session-xray-report.html` so the user can check boxes and copy the reversible `_disabled_skills/` archive command.
 4. **Never delete skill directories automatically** — always let the user review and run the generated archive (`mv` / `Move-Item`) command themselves.

@@ -113,7 +113,17 @@ HTML Report    : ./session-xray-report.html
 
 ### 2. Install as an Agent Skill
 
-This repository ships with a standard [`SKILL.md`](./SKILL.md). Copy it into `~/.agents/skills/session-xray/` or `~/.claude/skills/session-xray/`, then simply ask your coding agent:
+This repository ships with a standard [`SKILL.md`](./SKILL.md) at the repo root, so users can install it directly as a Skill in one command:
+
+```bash
+# Install via the skills CLI (works with Claude Code, Codex, Cursor, Antigravity, etc.)
+npx skills add RCliang/session-xray
+
+# Or clone manually into your global skills folder
+git clone https://github.com/RCliang/session-xray.git ~/.agents/skills/session-xray
+```
+
+Once installed, simply ask your coding agent:
 
 > *"Run a session x-ray on my last 30 days and tell me which skills I should clean up."*
 
