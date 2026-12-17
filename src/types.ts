@@ -145,6 +145,19 @@ export interface XraySummary {
   topOffenderCompoundTokens: number;
 }
 
+export interface DisabledSkillEntry {
+  name: string;
+  description: string;
+  originalDir: string;
+  archivedDir: string;
+  archiveRoot: string;
+  scope: 'global' | 'workspace';
+  projectRoot?: string;
+  projectName?: string;
+  archivedAt: string;
+  promptTokens: number;
+}
+
 export interface XrayReport {
   generatedAt: string;
   daysAnalyzed: number;
@@ -154,6 +167,7 @@ export interface XrayReport {
   agentsDetected: string[];
   summary: XraySummary;
   skills: SkillAudit[];
+  disabledSkills?: DisabledSkillEntry[];
   mcps: McpAudit[];
   topOffenders: ContextOffender[];
   ignoreSuggestions: IgnoreSuggestion[];

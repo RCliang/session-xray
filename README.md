@@ -74,11 +74,19 @@ flowchart LR
 ### 1. Run via `npx` (No installation required)
 
 ```bash
-# Audit default agents (codex, cursor, claude-code) + current project and open the HTML report
+# Audit default agents (codex, cursor, claude-code) + open localhost 1-Click Hide/Restore UI
+npx agents-xray --serve
+
+# Audit ALL supported agents with 1-Click Hide/Restore buttons in browser
+npx agents-xray --agents all --serve --lang zh
+
+# Generate a static offline HTML report without starting a local server
 npx agents-xray --open
 
-# Audit ALL supported agents (Claude Code, Codex, Cursor, ZCode, Qoder, DSH, Antigravity, Pi, OpenCode)
-npx agents-xray --agents all --open
+# List or restore hidden skills anytime from CLI
+npx agents-xray disabled
+npx agents-xray restore <skill-name>
+npx agents-xray restore --all
 
 # Audit a custom subset of agents
 npx agents-xray --agents codex,cursor,claude-code,zcode,qoder,dsh,antigravity,pi --open
@@ -138,10 +146,46 @@ git clone https://github.com/RCliang/session-xray.git ~/.claude/skills/session-x
 
 Once installed, simply trigger it with natural language inside your coding agent:
 
-- **English**: *"Run a session x-ray on my last 30 days and tell me which skills I should clean up."*
-- **中文**: *“帮我做一次 session 体检，看看哪些 skill 该清理了。”*
+- **Audit (EN)**: *"Run a session x-ray on my last 30 days and tell me which skills I should clean up."*
+- **Audit (中文)**: *“帮我做一次 session 体检，看看哪些 skill 该清理了。”*
+- **Restore (EN)**: *"Show my hidden skills and restore `html-ppt`."*
+- **Restore (中文)**: *“看看我之前隐藏了哪些 skill，把 `html-ppt` 恢复出来。”*
 
-Your agent will automatically run `npx -y agents-xray`, summarize your Health Score, zombie skills, Unhobble Lint warnings, and context bloat offenders, and hand you the clickable HTML report.
+Your agent will ask which agents to scan (default: `codex, cursor, claude-code`, plus optional `zcode, qoder, dsh, antigravity, pi, opencode` or `all`), run `npx -y agents-xray@latest`, summarize your Health Score, zombie skills, Unhobble Lint warnings, and context bloat offenders, and hand you the clickable HTML report.
+
+---
+
+## ↩️ Restoring Hidden Skills
+
+**Session X-Ray never deletes any skill.** Hiding a skill safely moves it into a reversible vault and writes its exact original path into `manifest.json`:
+- **Global skills** → `~/.agents/_disabled_skills/`
+- **Project-scoped skills** → `<repo>/.agents/_disabled_skills/`
+
+You can restore any hidden skill back to its original location (`~/.claude/skills`, `~/.codex/skills`, `~/.agents/skills`, etc.) in **4 ways**:
+
+1. **⚡ 1-Click in the Browser (`--serve`)**
+   ```bash
+   npx -y agents-xray@latest --serve --lang zh
+   ```
+   Open the **📦 Hidden Skills Vault** section (or look at any row you just hid) and click **↩️ Restore** next to a skill, or **↩️ Restore All**.
+
+2. **💻 One Command via CLI**
+   ```bash
+   # List all hidden skills and their original paths
+   npx -y agents-xray@latest disabled
+
+   # Restore a specific skill back to its original directory
+   npx -y agents-xray@latest restore <skill-name>
+
+   # Restore all hidden skills at once
+   npx -y agents-xray@latest restore --all
+   ```
+
+3. **💬 Natural Language via Agent Skill**
+   Simply tell your agent: *"Restore my hidden `html-ppt` skill"* or *“把我之前隐藏的 `html-ppt` 恢复出来”*.
+
+4. **📄 Offline HTML / Manual Fallback**
+   In a static `file://` report, click **↩️ Restore** next to an archived skill to copy its single-skill restore command, or toggle the Cleanup Drawer to **↩️ Restore Cmd** to copy the batch reverse `Move-Item` / `mv` script. You can also manually move the folder out of `_disabled_skills/` back into its original `skills/` directory.
 
 ---
 

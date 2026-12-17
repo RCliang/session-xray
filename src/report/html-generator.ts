@@ -1,7 +1,16 @@
 import type { XrayReport } from '../types.js';
 
-export function generateHtmlReport(report: XrayReport): string {
+export interface HtmlReportOptions {
+  liveMode?: boolean;
+  apiToken?: string;
+}
+
+export function generateHtmlReport(report: XrayReport, options: HtmlReportOptions = {}): string {
   const safeJson = JSON.stringify(report).replace(/</g, '\\u003c');
+  const liveCfgJson = JSON.stringify({
+    enabled: Boolean(options.liveMode),
+    token: options.apiToken || '',
+  }).replace(/</g, '\\u003c');
 
   return `<!DOCTYPE html>
 <html lang="${report.defaultLang === 'zh' ? 'zh-CN' : 'en'}">
@@ -451,6 +460,90 @@ export function generateHtmlReport(report: XrayReport): string {
       font-size: 13px;
     }
 
+    .pill.live {
+      background: rgba(52, 211, 153, 0.14);
+      border-color: rgba(52, 211, 153, 0.45);
+      color: var(--green);
+      font-weight: 600;
+    }
+
+    .row-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      align-items: flex-start;
+    }
+    .row-btn {
+      padding: 4px 10px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      white-space: nowrap;
+      transition: all 0.15s;
+    }
+    .row-btn:disabled { opacity: 0.5; cursor: wait; }
+    .row-btn-hide {
+      border-color: rgba(251, 191, 36, 0.4);
+      color: var(--yellow);
+      background: rgba(251, 191, 36, 0.08);
+    }
+    .row-btn-hide:hover:not(:disabled) {
+      background: rgba(251, 191, 36, 0.18);
+      border-color: var(--yellow);
+    }
+    .row-btn-restore {
+      border-color: rgba(52, 211, 153, 0.45);
+      color: var(--green);
+      background: rgba(52, 211, 153, 0.1);
+    }
+    .row-btn-restore:hover:not(:disabled) {
+      background: rgba(52, 211, 153, 0.22);
+      border-color: var(--green);
+    }
+    .row-archived td { opacity: 0.58; }
+    .b-archived {
+      background: rgba(148, 163, 184, 0.16);
+      color: #cbd5e1;
+      border: 1px solid rgba(148, 163, 184, 0.35);
+    }
+    .exec-btn {
+      background: linear-gradient(135deg, #10b981, #059669);
+      color: #fff;
+      border: none;
+      padding: 6px 14px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .exec-btn:hover:not(:disabled) { opacity: 0.92; }
+    .exec-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    .toast {
+      position: fixed;
+      right: 24px;
+      bottom: 24px;
+      z-index: 9999;
+      background: #0f172a;
+      color: #f8fafc;
+      border: 1px solid rgba(56, 189, 248, 0.5);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+      border-radius: 10px;
+      padding: 10px 16px;
+      font-size: 13px;
+      max-width: 440px;
+      opacity: 0;
+      transform: translateY(10px);
+      pointer-events: none;
+      transition: opacity 0.2s, transform 0.2s;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+    .toast.err { border-color: rgba(248, 113, 113, 0.65); color: #fecaca; }
+
     footer {
       text-align: center;
       color: var(--muted);
@@ -461,10 +554,13 @@ export function generateHtmlReport(report: XrayReport): string {
 </head>
 <body>
   <div class="container" id="app"></div>
+  <div class="toast" id="xray-toast"></div>
 
   <script id="xray-data" type="application/json">${safeJson}</script>
+  <script id="xray-live" type="application/json">${liveCfgJson}</script>
   <script>
     const report = JSON.parse(document.getElementById('xray-data').textContent);
+    const LIVE = JSON.parse(document.getElementById('xray-live').textContent);
 
     const I18N = {
       en: {
@@ -517,11 +613,35 @@ export function generateHtmlReport(report: XrayReport): string {
         savePerTurn: (t) => 'Saves <b class="c-green mono">-' + t + ' tok/turn</b>',
         savePeriod: (t) => 'Period savings <b class="c-green mono">-' + t + ' tok</b>',
         copyBtn: 'Copy Safe Archive Command',
+        copyRestoreBtn: 'Copy Restore Command',
         copiedBtn: 'Copied ✓',
         copyFallback: 'Select & copy manually',
         noSelectionCmd: '# Check zombie skills in the table above to generate a safe archive command',
         psComment: '# Safe & reversible archive (Global -> ~/.agents/_disabled_skills, Project -> <repo>/.agents/_disabled_skills)',
         bashComment: '# Safe & reversible archive (Global -> ~/.agents/_disabled_skills, Project -> <repo>/.agents/_disabled_skills)',
+        psRestoreComment: '# One-click reversible restore (moves archived skills back to their original paths)',
+        bashRestoreComment: '# One-click reversible restore (moves archived skills back to their original paths)',
+        cmdModeArchive: '📦 Archive Cmd',
+        cmdModeRestore: '↩️ Restore Cmd',
+        liveBadge: '⚡ 1-Click Live Mode',
+        btnHide: '🙈 Hide',
+        btnRestore: '↩️ Restore',
+        btnWorking: 'Working...',
+        badgeArchived: '📦 Hidden',
+        execArchiveBtn: (n) => '⚡ Hide Selected Now (' + n + ')',
+        execRestoreAllBtn: (n) => '↩️ Restore All (' + n + ')',
+        vaultTitle: '📦 Hidden Skills Vault (_disabled_skills/)',
+        vaultSub: 'Safely archived skills — 0 prompt tokens burned, restore in 1 click anytime',
+        vaultEmpty: 'No archived skills in _disabled_skills/.',
+        vaultOriginalPath: 'Original Path',
+        vaultSavedTok: 'Saved / Turn',
+        toastArchived: (name) => 'Hidden "' + name + '" → _disabled_skills/ (click Restore anytime)',
+        toastRestored: (name) => 'Restored "' + name + '" back to original folder ✓',
+        toastBatchArchived: (n) => 'Hidden ' + n + ' skills → _disabled_skills/ ✓',
+        toastBatchRestored: (n) => 'Restored ' + n + ' skills ✓',
+        toastCopiedHide: (name) => 'Copied archive cmd for "' + name + '" (use --serve for 1-click)',
+        toastCopiedRestore: (name) => 'Copied restore cmd for "' + name + '" (or run: npx agents-xray restore ' + name + ')',
+        toastError: (msg) => 'Action failed: ' + msg,
         offenderTitle: '💥 Top Context Bloat Offenders (Compound Cost)',
         offenderSub: 'Single tool output × remaining session turns = true compound token cost',
         emptyOffenders: 'No oversized tool outputs (>= 400 tokens) detected.',
@@ -614,11 +734,35 @@ export function generateHtmlReport(report: XrayReport): string {
         savePerTurn: (t) => '每轮立省 <b class="c-green mono">-' + t + ' tok</b>',
         savePeriod: (t) => '按统计周期可省 <b class="c-green mono">-' + t + ' tok</b>',
         copyBtn: '复制安全归档命令',
+        copyRestoreBtn: '复制一键恢复命令',
         copiedBtn: '已复制 ✓',
         copyFallback: '请手动选中复制',
         noSelectionCmd: '# 请在上方表格勾选需要归档的僵尸 Skill',
         psComment: '# 安全可逆归档（全局 -> ~/.agents/_disabled_skills，项目级 -> 各自项目/.agents/_disabled_skills）',
         bashComment: '# 安全可逆归档（全局 -> ~/.agents/_disabled_skills，项目级 -> 各自项目/.agents/_disabled_skills）',
+        psRestoreComment: '# 一键可逆恢复（将已归档的 Skill 移回原目录）',
+        bashRestoreComment: '# 一键可逆恢复（将已归档的 Skill 移回原目录）',
+        cmdModeArchive: '📦 归档命令',
+        cmdModeRestore: '↩️ 恢复命令',
+        liveBadge: '⚡ 本地一键模式',
+        btnHide: '🙈 隐藏',
+        btnRestore: '↩️ 恢复',
+        btnWorking: '处理中...',
+        badgeArchived: '📦 已隐藏',
+        execArchiveBtn: (n) => '⚡ 一键隐藏所选 (' + n + ')',
+        execRestoreAllBtn: (n) => '↩️ 一键全部恢复 (' + n + ')',
+        vaultTitle: '📦 已隐藏 Skill 冷库（_disabled_skills/）',
+        vaultSub: '已安全归档的 Skill：每轮 0 token 消耗，随时一键恢复回原目录',
+        vaultEmpty: '当前 _disabled_skills/ 中没有已隐藏的 Skill。',
+        vaultOriginalPath: '原始路径',
+        vaultSavedTok: '每轮已省',
+        toastArchived: (name) => '已隐藏 "' + name + '" → _disabled_skills/（随时可一键恢复）',
+        toastRestored: (name) => '已恢复 "' + name + '" 到原目录 ✓',
+        toastBatchArchived: (n) => '已一键隐藏 ' + n + ' 个 Skill → _disabled_skills/ ✓',
+        toastBatchRestored: (n) => '已恢复 ' + n + ' 个 Skill ✓',
+        toastCopiedHide: (name) => '已复制 "' + name + '" 的隐藏命令（加 --serve 可直接在页面一键生效）',
+        toastCopiedRestore: (name) => '已复制恢复命令（或终端执行: npx agents-xray restore ' + name + '）',
+        toastError: (msg) => '操作失败: ' + msg,
         offenderTitle: '💥 上下文膨胀 Top 罪魁祸首（复利计费视角）',
         offenderSub: '单次大输出 × 后续剩余轮次 = 真实复利消耗',
         emptyOffenders: '未检测到显著的大体积工具输出（>= 400 tokens）。',
@@ -670,6 +814,10 @@ export function generateHtmlReport(report: XrayReport): string {
       ignoreTarget: '.claudeignore',
       search: '',
       shell: navigator.platform.toLowerCase().includes('win') ? 'powershell' : 'bash',
+      cmdMode: 'archive',
+      busyKey: null,
+      archivedByOrigDir: new Map(),
+      disabledSkills: Array.isArray(report.disabledSkills) ? [...report.disabledSkills] : [],
       selectedDirs: new Set(
         report.skills.filter(s => s.category === 'zombie').map(s => s.dirPath)
       ),
@@ -677,6 +825,48 @@ export function generateHtmlReport(report: XrayReport): string {
         (report.ignoreSuggestions || []).map(i => i.pattern)
       ),
     };
+
+    let toastTimer = null;
+    function showToast(msg, isErr = false) {
+      const el = document.getElementById('xray-toast');
+      if (!el) return;
+      el.textContent = msg;
+      el.className = 'toast show' + (isErr ? ' err' : '');
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { el.className = 'toast'; }, 3400);
+    }
+
+    function getBaseName(p) {
+      return String(p || '').replace(/[\\\\/]+$/, '').split(/[\\\\/]/).pop() || '';
+    }
+
+    function getParentDir(p) {
+      const clean = String(p || '').replace(/[\\\\/]+$/, '');
+      const idx = Math.max(clean.lastIndexOf('/'), clean.lastIndexOf('\\\\'));
+      return idx > 0 ? clean.slice(0, idx) : '.';
+    }
+
+    function buildSingleArchiveCommand(sk) {
+      const isGlobal = sk.scope === 'global';
+      if (state.shell === 'powershell') {
+        const dest = isGlobal
+          ? '(Join-Path $HOME ".agents\\\\_disabled_skills")'
+          : '"' + (sk.projectRoot || '.').replace(/[\\\\/]+$/, '').replace(/"/g, '\\"') + '\\\\.agents\\\\_disabled_skills"';
+        return 'New-Item -ItemType Directory -Force -Path ' + dest + ' | Out-Null; Move-Item -Path "' + sk.dirPath.replace(/"/g, '\\"') + '" -Destination ' + dest + ' -Force';
+      }
+      const dest = isGlobal
+        ? '~/.agents/_disabled_skills'
+        : '"' + (sk.projectRoot || '.').replace(/[\\\\/]+$/, '').replace(/"/g, '\\"') + '/.agents/_disabled_skills"';
+      return 'mkdir -p ' + dest + ' && mv "' + sk.dirPath.replace(/"/g, '\\"') + '" ' + dest + '/';
+    }
+
+    function buildSingleRestoreCommand(entry) {
+      const origParent = getParentDir(entry.originalDir);
+      if (state.shell === 'powershell') {
+        return 'New-Item -ItemType Directory -Force -Path "' + origParent.replace(/"/g, '\\"') + '" | Out-Null; Move-Item -Path "' + entry.archivedDir.replace(/"/g, '\\"') + '" -Destination "' + entry.originalDir.replace(/"/g, '\\"') + '"';
+      }
+      return 'mkdir -p "' + origParent.replace(/"/g, '\\"') + '" && mv "' + entry.archivedDir.replace(/"/g, '\\"') + '" "' + entry.originalDir.replace(/"/g, '\\"') + '"';
+    }
 
     function fmtTok(n) {
       if (n >= 1e6) return (n / 1e6).toFixed(2) + 'M';
@@ -704,6 +894,33 @@ export function generateHtmlReport(report: XrayReport): string {
         return t.noSelectionCmd;
       }
 
+      if (state.cmdMode === 'restore') {
+        if (state.shell === 'powershell') {
+          const lines = [t.psRestoreComment];
+          for (const s of chosen) {
+            const folder = getBaseName(s.dirPath);
+            const src = s.scope === 'global'
+              ? '(Join-Path $HOME ".agents\\\\_disabled_skills\\\\' + folder.replace(/"/g, '\\"') + '")'
+              : '"' + (s.projectRoot || '.').replace(/[\\\\/]+$/, '').replace(/"/g, '\\"') + '\\\\.agents\\\\_disabled_skills\\\\' + folder.replace(/"/g, '\\"') + '"';
+            const parent = getParentDir(s.dirPath);
+            lines.push('New-Item -ItemType Directory -Force -Path "' + parent.replace(/"/g, '\\"') + '" | Out-Null');
+            lines.push('Move-Item -Path ' + src + ' -Destination "' + s.dirPath.replace(/"/g, '\\"') + '"');
+          }
+          return lines.join('\\n');
+        } else {
+          const lines = [t.bashRestoreComment];
+          for (const s of chosen) {
+            const folder = getBaseName(s.dirPath);
+            const src = s.scope === 'global'
+              ? '~/.agents/_disabled_skills/"' + folder.replace(/"/g, '\\"') + '"'
+              : '"' + (s.projectRoot || '.').replace(/[\\\\/]+$/, '').replace(/"/g, '\\"') + '/.agents/_disabled_skills/' + folder.replace(/"/g, '\\"') + '"';
+            const parent = getParentDir(s.dirPath);
+            lines.push('mkdir -p "' + parent.replace(/"/g, '\\"') + '" && mv ' + src + ' "' + s.dirPath.replace(/"/g, '\\"') + '"');
+          }
+          return lines.join('\\n');
+        }
+      }
+
       const globalSkills = chosen.filter(s => s.scope === 'global');
       const projectGroups = new Map();
       for (const s of chosen.filter(s => s.scope === 'workspace')) {
@@ -715,14 +932,14 @@ export function generateHtmlReport(report: XrayReport): string {
       if (state.shell === 'powershell') {
         const lines = [t.psComment];
         if (globalSkills.length > 0) {
-          lines.push('$globalArchive = Join-Path $HOME ".agents\\_disabled_skills"');
+          lines.push('$globalArchive = Join-Path $HOME ".agents\\\\_disabled_skills"');
           lines.push('New-Item -ItemType Directory -Force -Path $globalArchive | Out-Null');
           for (const s of globalSkills) {
             lines.push('Move-Item -Path "' + s.dirPath.replace(/"/g, '\\"') + '" -Destination $globalArchive -Force');
           }
         }
         for (const [root, items] of projectGroups.entries()) {
-          const dest = root.replace(/[\\/]+$/, '') + '\\\\.agents\\\\_disabled_skills';
+          const dest = root.replace(/[\\\\/]+$/, '') + '\\\\.agents\\\\_disabled_skills';
           lines.push('New-Item -ItemType Directory -Force -Path "' + dest.replace(/"/g, '\\"') + '" | Out-Null');
           for (const s of items) {
             lines.push('Move-Item -Path "' + s.dirPath.replace(/"/g, '\\"') + '" -Destination "' + dest.replace(/"/g, '\\"') + '" -Force');
@@ -738,7 +955,7 @@ export function generateHtmlReport(report: XrayReport): string {
           }
         }
         for (const [root, items] of projectGroups.entries()) {
-          const dest = root.replace(/[\\/]+$/, '') + '/.agents/_disabled_skills';
+          const dest = root.replace(/[\\\\/]+$/, '') + '/.agents/_disabled_skills';
           lines.push('mkdir -p "' + dest.replace(/"/g, '\\"') + '"');
           for (const s of items) {
             lines.push('mv "' + s.dirPath.replace(/"/g, '\\"') + '" "' + dest.replace(/"/g, '\\"') + '/"');
@@ -970,6 +1187,7 @@ export function generateHtmlReport(report: XrayReport): string {
           </div>
           <div class="meta-badges">
             \${report.isDemo ? '<span class="pill demo">DEMO DATA</span>' : ''}
+            \${LIVE.enabled && !report.isDemo ? '<span class="pill live">' + esc(t.liveBadge) + '</span>' : ''}
             <span class="pill">\${esc(t.lastDays(report.daysAnalyzed))}</span>
             <span class="pill">Agents: \${esc(report.agentsDetected.join(', ') || 'None')}</span>
             <div class="lang-switch" role="group" aria-label="Language switch">
@@ -1071,24 +1289,34 @@ export function generateHtmlReport(report: XrayReport): string {
                         : '<span class="badge b-warm">' + t.badgeWarm + '</span>';
                   const recFn = t.recs[sk.recommendationCode];
                   const recText = recFn ? recFn(report.daysAnalyzed) : sk.recommendation;
+                  const archivedEntry = state.archivedByOrigDir.get(sk.dirPath);
+                  const isArchived = Boolean(archivedEntry);
+                  const isBusy = state.busyKey === sk.dirPath || (archivedEntry && state.busyKey === archivedEntry.archivedDir);
                   return \`
-                    <tr>
-                      <td><input type="checkbox" class="skill-cb" data-dir="\${esc(sk.dirPath)}" \${checked} /></td>
+                    <tr class="\${isArchived ? 'row-archived' : ''}">
+                      <td><input type="checkbox" class="skill-cb" data-dir="\${esc(sk.dirPath)}" \${checked} \${isArchived ? 'disabled' : ''} /></td>
                       <td>
-                        <div class="skill-name">\${esc(sk.name)} \${sk.isBloatedDescription && sk.category === 'zombie' ? '<span class="badge b-bloated" style="margin-left:6px">' + esc(t.badgeBloatedTag) + '</span>' : ''}</div>
+                        <div class="skill-name">\${esc(sk.name)} \${isArchived ? '<span class="badge b-archived" style="margin-left:6px">' + esc(t.badgeArchived) + '</span>' : (sk.isBloatedDescription && sk.category === 'zombie' ? '<span class="badge b-bloated" style="margin-left:6px">' + esc(t.badgeBloatedTag) + '</span>' : '')}</div>
                         <div class="skill-path">\${esc(sk.source)}</div>
                         <div class="skill-desc">\${esc(sk.description.slice(0, 120))}\${sk.description.length > 120 ? '...' : ''}</div>
                         \${sk.unhobbleWarnings && sk.unhobbleWarnings.length > 0 ? '<div class="lint-row">' + sk.unhobbleWarnings.map(w => '<span class="badge b-lint">' + esc((t.unhobbleLabels[w.code] || (() => w.code))(w.count)) + '</span>').join('') + '</div>' : ''}
                       </td>
                       <td>\${sk.scope === 'global' ? '<span class="badge b-global">' + esc(t.badgeGlobal) + '</span>' : '<span class="badge b-project">' + esc(t.badgeProject(sk.projectName)) + '</span>'}</td>
-                      <td>\${badgeHtml}</td>
+                      <td>\${isArchived ? '<span class="badge b-archived">' + esc(t.badgeArchived) + '</span>' : badgeHtml}</td>
                       <td class="mono nowrap">\${esc(t.callsUnit(sk.hitCount))}<div class="skill-path nowrap">\${sk.lastUsedAt ? new Date(sk.lastUsedAt).toLocaleDateString() : esc(t.neverUsed)}</div></td>
                       <td class="mono">
                         \${sk.promptTokens} tok
                         <div class="bar-track"><div class="bar-fill" style="width:\${pct}%;background:\${barColor}"></div></div>
                       </td>
                       <td class="mono \${sk.wastedTokens > 0 ? 'c-red' : ''}">\${sk.wastedTokens > 0 ? fmtTok(sk.wastedTokens) : '-'}</td>
-                      <td style="font-size:12px;color:var(--muted);max-width:250px">\${esc(recText)}</td>
+                      <td style="font-size:12px;color:var(--muted);max-width:260px">
+                        <div class="row-actions">
+                          \${!report.isDemo ? (isArchived
+                            ? '<button class="row-btn row-btn-restore" data-restore-dir="' + esc(archivedEntry.archivedDir) + '" data-skill-name="' + esc(sk.name) + '"' + (isBusy ? ' disabled' : '') + '>' + esc(isBusy ? t.btnWorking : t.btnRestore) + '</button>'
+                            : '<button class="row-btn row-btn-hide" data-hide-dir="' + esc(sk.dirPath) + '" data-skill-name="' + esc(sk.name) + '"' + (isBusy ? ' disabled' : '') + '>' + esc(isBusy ? t.btnWorking : t.btnHide) + '</button>') : ''}
+                          <span>\${esc(recText)}</span>
+                        </div>
+                      </td>
                     </tr>
                   \`;
                 }).join('')}
@@ -1104,14 +1332,61 @@ export function generateHtmlReport(report: XrayReport): string {
                 <span>\${t.savePeriod(fmtTok(savedPeriod))}</span>
               </div>
               <div class="shell-tabs">
+                <button class="filter-btn \${state.cmdMode === 'archive' ? 'active' : ''}" data-cmd-mode="archive">\${esc(t.cmdModeArchive)}</button>
+                <button class="filter-btn \${state.cmdMode === 'restore' ? 'active' : ''}" data-cmd-mode="restore">\${esc(t.cmdModeRestore)}</button>
+                <span style="width:1px;height:18px;background:var(--border);margin:0 2px"></span>
                 <button class="filter-btn \${state.shell === 'powershell' ? 'active' : ''}" data-shell="powershell">PowerShell (Windows)</button>
                 <button class="filter-btn \${state.shell === 'bash' ? 'active' : ''}" data-shell="bash">Bash / Zsh (macOS/Linux)</button>
-                <button class="copy-btn" id="copy-cmd-btn">\${esc(t.copyBtn)}</button>
+                \${LIVE.enabled && !report.isDemo && selectedSkills.length > 0 ? '<button class="exec-btn" id="exec-archive-btn"' + (state.busyKey === '__batch__' ? ' disabled' : '') + '>' + esc(state.busyKey === '__batch__' ? t.btnWorking : t.execArchiveBtn(selectedSkills.length)) + '</button>' : ''}
+                <button class="copy-btn" id="copy-cmd-btn">\${esc(state.cmdMode === 'restore' ? t.copyRestoreBtn : t.copyBtn)}</button>
               </div>
             </div>
             <pre class="cmd-pre" id="cleanup-cmd">\${esc(buildCleanupCommand(t))}</pre>
           </div>
         </section>
+
+        \${state.disabledSkills.length > 0 ? \`
+        <section class="card">
+          <div class="section-head">
+            <div>
+              <div class="section-title">\${esc(t.vaultTitle)} (\${state.disabledSkills.length})</div>
+              <div class="subtitle">\${esc(t.vaultSub)}</div>
+            </div>
+            \${LIVE.enabled && !report.isDemo ? '<button class="row-btn row-btn-restore" id="restore-all-btn"' + (state.busyKey === '__restore_all__' ? ' disabled' : '') + '>' + esc(state.busyKey === '__restore_all__' ? t.btnWorking : t.execRestoreAllBtn(state.disabledSkills.length)) + '</button>' : ''}
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>\${esc(t.thSkill)}</th>
+                  <th>\${esc(t.thScope)}</th>
+                  <th>\${esc(t.vaultOriginalPath)}</th>
+                  <th>\${esc(t.vaultSavedTok)}</th>
+                  <th>\${esc(t.thAction)}</th>
+                </tr>
+              </thead>
+              <tbody>
+                \${state.disabledSkills.map(d => {
+                  const busy = state.busyKey === d.archivedDir;
+                  return \`
+                    <tr>
+                      <td>
+                        <div class="skill-name">\${esc(d.name)}</div>
+                        <div class="skill-desc">\${esc((d.description || '').slice(0, 100))}\${(d.description || '').length > 100 ? '...' : ''}</div>
+                      </td>
+                      <td>\${d.scope === 'global' ? '<span class="badge b-global">' + esc(t.badgeGlobal) + '</span>' : '<span class="badge b-project">' + esc(t.badgeProject(d.projectName)) + '</span>'}</td>
+                      <td class="mono" style="font-size:11px;color:var(--muted);word-break:break-all">\${esc(d.originalDir)}</td>
+                      <td class="mono c-green">\${d.promptTokens > 0 ? '-' + d.promptTokens + ' tok' : '-'}</td>
+                      <td>
+                        <button class="row-btn row-btn-restore" data-restore-dir="\${esc(d.archivedDir)}" data-skill-name="\${esc(d.name)}" \${busy ? 'disabled' : ''}>\${esc(busy ? t.btnWorking : t.btnRestore)}</button>
+                      </td>
+                    </tr>
+                  \`;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        </section>\` : ''}
 
         <section class="card">
           <div class="section-head">
@@ -1238,6 +1513,145 @@ export function generateHtmlReport(report: XrayReport): string {
           render();
         });
       });
+
+      document.querySelectorAll('[data-cmd-mode]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.cmdMode = btn.dataset.cmdMode;
+          render();
+        });
+      });
+
+      async function apiPost(endpoint, payload) {
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Xray-Token': LIVE.token,
+          },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || ('HTTP ' + res.status));
+        }
+        return data;
+      }
+
+      document.querySelectorAll('[data-hide-dir]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const dirPath = btn.dataset.hideDir;
+          const skillName = btn.dataset.skillName || getBaseName(dirPath);
+          const sk = report.skills.find(s => s.dirPath === dirPath);
+          if (!sk) return;
+
+          if (!LIVE.enabled) {
+            const cmd = buildSingleArchiveCommand(sk);
+            try { await navigator.clipboard.writeText(cmd); } catch {}
+            showToast(t.toastCopiedHide(skillName));
+            return;
+          }
+
+          state.busyKey = dirPath;
+          render();
+          try {
+            const data = await apiPost('/api/skills/archive', { dirPath });
+            state.archivedByOrigDir.set(dirPath, data.entry);
+            state.disabledSkills = [
+              data.entry,
+              ...state.disabledSkills.filter(d => d.archivedDir !== data.entry.archivedDir),
+            ];
+            state.selectedDirs.delete(dirPath);
+            showToast(t.toastArchived(skillName));
+          } catch (err) {
+            showToast(t.toastError(err.message || String(err)), true);
+          } finally {
+            state.busyKey = null;
+            render();
+          }
+        });
+      });
+
+      document.querySelectorAll('[data-restore-dir]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const archivedDir = btn.dataset.restoreDir;
+          const skillName = btn.dataset.skillName || getBaseName(archivedDir);
+          const entry = state.disabledSkills.find(d => d.archivedDir === archivedDir);
+
+          if (!LIVE.enabled) {
+            const cmd = entry ? buildSingleRestoreCommand(entry) : ('npx -y agents-xray restore "' + skillName + '"');
+            try { await navigator.clipboard.writeText(cmd); } catch {}
+            showToast(t.toastCopiedRestore(skillName));
+            return;
+          }
+
+          state.busyKey = archivedDir;
+          render();
+          try {
+            const data = await apiPost('/api/skills/restore', { archivedDir });
+            state.disabledSkills = state.disabledSkills.filter(d => d.archivedDir !== archivedDir);
+            for (const [origDir, rec] of state.archivedByOrigDir.entries()) {
+              if (rec.archivedDir === archivedDir || origDir === data.restoredDir) {
+                state.archivedByOrigDir.delete(origDir);
+              }
+            }
+            showToast(t.toastRestored(skillName));
+          } catch (err) {
+            showToast(t.toastError(err.message || String(err)), true);
+          } finally {
+            state.busyKey = null;
+            render();
+          }
+        });
+      });
+
+      const execArchiveBtn = document.getElementById('exec-archive-btn');
+      if (execArchiveBtn) {
+        execArchiveBtn.addEventListener('click', async () => {
+          const targets = report.skills
+            .filter(sk => state.selectedDirs.has(sk.dirPath) && !state.archivedByOrigDir.has(sk.dirPath))
+            .map(sk => sk.dirPath);
+          if (targets.length === 0) return;
+          state.busyKey = '__batch__';
+          render();
+          try {
+            const data = await apiPost('/api/skills/archive-batch', { dirPaths: targets });
+            for (const entry of data.archived || []) {
+              state.archivedByOrigDir.set(entry.originalDir, entry);
+              state.disabledSkills = [
+                entry,
+                ...state.disabledSkills.filter(d => d.archivedDir !== entry.archivedDir),
+              ];
+              state.selectedDirs.delete(entry.originalDir);
+            }
+            showToast(t.toastBatchArchived((data.archived || []).length));
+          } catch (err) {
+            showToast(t.toastError(err.message || String(err)), true);
+          } finally {
+            state.busyKey = null;
+            render();
+          }
+        });
+      }
+
+      const restoreAllBtn = document.getElementById('restore-all-btn');
+      if (restoreAllBtn) {
+        restoreAllBtn.addEventListener('click', async () => {
+          if (state.disabledSkills.length === 0) return;
+          state.busyKey = '__restore_all__';
+          render();
+          try {
+            const data = await apiPost('/api/skills/restore-all', {});
+            state.disabledSkills = [];
+            state.archivedByOrigDir.clear();
+            showToast(t.toastBatchRestored((data.restored || []).length));
+          } catch (err) {
+            showToast(t.toastError(err.message || String(err)), true);
+          } finally {
+            state.busyKey = null;
+            render();
+          }
+        });
+      }
 
       const searchEl = document.getElementById('skill-search');
       if (searchEl) {
