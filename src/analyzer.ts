@@ -182,7 +182,7 @@ export function analyzeXray(input: AnalyzeInput): XrayReport {
   }
   allOffenders.sort((a, b) => b.compoundTokens - a.compoundTokens);
   const topOffenders = allOffenders.slice(0, 15);
-  const ignoreSuggestions = buildIgnoreSuggestions(topOffenders);
+  const ignoreSuggestions = buildIgnoreSuggestions(topOffenders, workspacePath);
 
   // Summary metrics
   const hotSkills = auditedSkills.filter((s) => s.category === 'hot').length;
@@ -315,7 +315,41 @@ const KNOWN_BLOAT_PATTERNS: Array<{
   { regex: /\.log\b/i, pattern: '*.log', reasonCode: 'observed_bloat' },
 ];
 
-function buildIgnoreSuggestions(topOffenders: ContextOffender[]): IgnoreSuggestion[] {
+/**
+ * File extensions that are safe to suggest for `.claudeignore` / `.agentsignore` when observed
+ * causing huge context bloat. Normal source code (.py, .ts, .go, .rs, .java, .md, etc.) is
+ * intentionally excluded so we never hide real application scripts from the agent.
+ */
+const IGNORABLE_BLOAT_EXT_RE =
+  /\.(?:lock|log|map|jsonl|ndjson|csv|tsv|parquet|sqlite|sqlite3|db|dump|sql\.gz|bak|har|snap|pdf|zip|tar|gz|7z|wasm|pb|bin|dat|min\.js|min\.css|bundle\.js|chunk\.js)$/i;
+
+const GENERATED_FILENAME_RE =
+  /(?:\.generated\.|\.g\.dart$|\.pb\.go$|_pb2\.py$|-lock\.|lock\.json$|lock\.yaml$)/i;
+
+function normalizeObservedIgnorePath(rawPath: string, workspacePath: string): string | null {
+  // Collapse JSON-escaped double backslashes and repeated slashes
+  let cleaned = rawPath.replace(/\\\\/g, '/').replace(/\\/g, '/').replace(/\/+/g, '/').trim();
+  cleaned = cleaned.replace(/^\.\//, '');
+  if (!cleaned) return null;
+
+  const isAbsolute = /^[a-zA-Z]:\//.test(cleaned) || cleaned.startsWith('/');
+  if (isAbsolute) {
+    const wsNorm = workspacePath.replace(/\\/g, '/').replace(/\/+/g, '/').replace(/\/$/, '');
+    if (wsNorm && cleaned.toLowerCase().startsWith((wsNorm + '/').toLowerCase())) {
+      cleaned = cleaned.slice(wsNorm.length + 1);
+    } else {
+      // Cross-project absolute path cannot be used directly in another repo's .claudeignore
+      return null;
+    }
+  }
+
+  return cleaned;
+}
+
+function buildIgnoreSuggestions(
+  topOffenders: ContextOffender[],
+  workspacePath: string,
+): IgnoreSuggestion[] {
   const map = new Map<string, IgnoreSuggestion>();
 
   for (const offender of topOffenders) {
@@ -335,20 +369,23 @@ function buildIgnoreSuggestions(topOffenders: ContextOffender[]): IgnoreSuggesti
       }
     }
 
-    // Also extract explicit file_path / path from JSON input previews of huge Read calls
+    // Extract explicit file paths from huge Read calls ONLY for safe non-source bloat artifacts
+    // inside the current workspace (never suggest real source scripts like .py / .ts / .go)
     if (!matchedKnown && /read|cat|view/i.test(offender.toolName)) {
       const pathMatch = offender.inputPreview.match(
-        /"(?:file_path|path|Path)"\s*:\s*"([^"]{3,120})"/,
+        /"(?:file_path|path|Path)"\s*:\s*"([^"]{3,160})"/,
       );
       if (pathMatch) {
-        const cleaned = pathMatch[1].replace(/\\/g, '/').replace(/^\.\//, '');
-        if (!map.has(cleaned)) {
-          map.set(cleaned, {
-            pattern: cleaned,
-            reasonCode: 'observed_bloat',
-            observedTokens: offender.compoundTokens,
-            sourceTool: offender.toolName,
-          });
+        const cleaned = normalizeObservedIgnorePath(pathMatch[1], workspacePath);
+        if (cleaned && (IGNORABLE_BLOAT_EXT_RE.test(cleaned) || GENERATED_FILENAME_RE.test(cleaned))) {
+          if (!map.has(cleaned)) {
+            map.set(cleaned, {
+              pattern: cleaned,
+              reasonCode: 'observed_bloat',
+              observedTokens: offender.compoundTokens,
+              sourceTool: offender.toolName,
+            });
+          }
         }
       }
     }
