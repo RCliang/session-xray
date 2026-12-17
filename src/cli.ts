@@ -2,7 +2,11 @@
 import { exec } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { collectAllSessions } from './adapters/index.js';
+import {
+  ALL_AGENT_IDS,
+  DEFAULT_AGENT_IDS,
+  collectAllSessions,
+} from './adapters/index.js';
 import { analyzeXray } from './analyzer.js';
 import { buildDemoInput } from './demo.js';
 import { generateHtmlReport } from './report/html-generator.js';
@@ -15,6 +19,7 @@ interface CliOptions {
   days: number;
   lang: ReportLang;
   out: string;
+  agents: string[];
   projectPaths: string[];
   projectsDir?: string;
   includeBuiltin: boolean;
@@ -29,6 +34,7 @@ function parseArgs(argv: string[]): CliOptions {
     days: 30,
     lang: 'en',
     out: path.resolve(process.cwd(), 'session-xray-report.html'),
+    agents: [],
     projectPaths: [],
     includeBuiltin: false,
     demo: false,
@@ -48,6 +54,9 @@ function parseArgs(argv: string[]): CliOptions {
     } else if (arg === '--out' || arg === '-o') {
       const val = argv[++i];
       if (val) opts.out = path.resolve(process.cwd(), val);
+    } else if (arg === '--agents' || arg === '-a') {
+      const val = argv[++i];
+      if (val) opts.agents.push(val);
     } else if (arg === '--project' || arg === '-p' || arg === '--cwd') {
       const val = argv[++i];
       if (val) opts.projectPaths.push(path.resolve(val));
@@ -85,6 +94,8 @@ Usage:
   npx agents-xray [project-dir] [options]
 
 Options:
+  -a, --agents <list>    Comma-separated agents to scan (default: ${DEFAULT_AGENT_IDS.join(',')})
+                         Supported: ${ALL_AGENT_IDS.join(', ')}, or "all"
   -p, --project <dir>    Project directory to scan alongside global skills (repeatable)
       --projects-dir <d> Scan all child project folders inside a workspace directory
       --include-builtin  Include built-in/default agent skills (excluded by default)
@@ -132,7 +143,7 @@ function main() {
           includeBuiltin: opts.includeBuiltin,
         });
         const mcps = scanConfiguredMcps(opts.projectPaths);
-        const { sessions, agentsDetected } = collectAllSessions(opts.days);
+        const { sessions, agentsDetected } = collectAllSessions(opts.days, opts.agents);
         return {
           days: opts.days,
           lang: opts.lang,
@@ -163,6 +174,7 @@ function main() {
   console.log('');
   console.log('=== Session X-Ray Summary ===');
   console.log(`Health Score   : ${s.healthScore}/100 (${s.healthGrade})`);
+  console.log(`Agents Detected: ${report.agentsDetected.length > 0 ? report.agentsDetected.join(', ') : '(none)'}`);
   console.log(`Sessions/Turns : ${s.totalSessions} sessions · ${s.totalTurns} turns (last ${report.daysAnalyzed}d)`);
   console.log(
     `Skills Audited : ${s.totalSkills} total (${globalCount} global · ${projectCount} project) | 🔥 ${s.hotSkills} hot | 💤 ${s.warmSkills} warm | 🧟 ${s.zombieSkills} zombie`,

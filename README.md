@@ -74,8 +74,14 @@ flowchart LR
 ### 1. Run via `npx` (No installation required)
 
 ```bash
-# Audit global skills + current project (walks up to Git root) and open the HTML report
+# Audit default agents (codex, cursor, claude-code) + current project and open the HTML report
 npx agents-xray --open
+
+# Audit ALL supported agents (Claude Code, Codex, Cursor, ZCode, Qoder, DSH, Antigravity, Pi, OpenCode)
+npx agents-xray --agents all --open
+
+# Audit a custom subset of agents
+npx agents-xray --agents codex,cursor,claude-code,zcode,qoder,dsh,antigravity,pi --open
 
 # Audit global skills + a specific project directory
 npx agents-xray /path/to/your-repo --open
@@ -143,14 +149,18 @@ Your agent will automatically run `npx -y agents-xray`, summarize your Health Sc
 
 | Agent | Session Log Path | Status |
 | :--- | :--- | :--- |
-| **Claude Code** | `~/.claude/projects/**/*.jsonl` | ✅ Built-in |
-| **Codex CLI** | `~/.codex/sessions/**/*.jsonl` | ✅ Built-in |
-| **Cursor** | `~/.cursor/projects/*/agent-transcripts/*.jsonl` | ✅ Built-in |
-| **OpenCode** | `~/.local/share/opencode/storage/` (`%LOCALAPPDATA%/opencode/storage`) | ✅ Built-in |
-| **DSH (DeepSeek Harness)** | `$DSH_HOME/sessions/**/session*.jsonl(.zstd)` | ✅ Built-in |
-| **ZCode** | `~/.zcode/**/*.jsonl` | ✅ Built-in |
-| **Antigravity** | `~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl` | ✅ Built-in |
+| **Claude Code** | `~/.claude/projects/**/*.jsonl` | ✅ Built-in (default) |
+| **Codex CLI** | `~/.codex/sessions/**/*.jsonl` | ✅ Built-in (default) |
+| **Cursor** | `~/.cursor/projects/*/agent-transcripts/*.jsonl` | ✅ Built-in (default) |
+| **ZCode** | `~/.zcode/cli/db/db.sqlite` (and JSONL fallback) | ✅ Built-in (`--agents zcode`) |
+| **Qoder / Qoder-CN** | `~/.qoder/projects/**/*.jsonl`, `~/.qoder-cn/projects/**/*.jsonl` | ✅ Built-in (`--agents qoder`) |
+| **DSH (DeepSeek Harness)** | `$DSH_HOME/sessions/**/session*.jsonl(.zstd)` (multi-frame zstd) | ✅ Built-in (`--agents dsh`) |
+| **Antigravity** | `~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl` | ✅ Built-in (`--agents antigravity`) |
+| **Pi** | `~/.pi/agent/sessions/**/*.jsonl` | ✅ Built-in (`--agents pi`) |
+| **OpenCode** | `~/.local/share/opencode/storage/` (`~/Library/Application Support/opencode/storage` / `%LOCALAPPDATA%/opencode/storage`) | ✅ Built-in (`--agents opencode`) |
 | **Gemini CLI / Windsurf / More** | PRs welcome! | 🚧 Roadmap |
+
+> **Cross-platform & Node.js note**: Works on **macOS, Windows, and Linux** (cleanup commands in the HTML report automatically switch between Bash/Zsh and PowerShell). Reading ZCode's `db.sqlite` (`node:sqlite`) and DSH's `.jsonl.zstd` (`zlib.zstdDecompressSync`) uses built-in APIs available in **Node.js >= 22.15** (older Node 18/20 versions run fine and safely skip those formats).
 
 Want to add support for your favorite agent? Implement the lightweight `SessionAdapter` interface in [`src/adapters/base.ts`](./src/adapters/base.ts) and register it in [`src/adapters/index.ts`](./src/adapters/index.ts).
 

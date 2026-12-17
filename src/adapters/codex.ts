@@ -13,6 +13,7 @@ import {
 } from './base.js';
 
 export class CodexAdapter implements SessionAdapter {
+  readonly id = 'codex';
   readonly name = 'Codex CLI';
 
   collect(sinceMs: number): SessionRecord[] {

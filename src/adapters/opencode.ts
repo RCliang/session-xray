@@ -19,12 +19,14 @@ import {
  *  - JSONL transcripts if present under ~/.opencode/ or XDG data dir
  */
 export class OpenCodeAdapter implements SessionAdapter {
+  readonly id = 'opencode';
   readonly name = 'OpenCode';
 
   collect(sinceMs: number): SessionRecord[] {
     const home = os.homedir();
     const candidateDirs = [
       path.join(home, '.local', 'share', 'opencode', 'storage'),
+      path.join(home, 'Library', 'Application Support', 'opencode', 'storage'),
       path.join(home, '.opencode', 'sessions'),
       process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'opencode', 'storage') : '',
       process.env.APPDATA ? path.join(process.env.APPDATA, 'opencode', 'storage') : '',

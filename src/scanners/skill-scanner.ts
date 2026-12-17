@@ -29,6 +29,8 @@ const WORKSPACE_SKILL_SUBDIRS = [
   ['.cursor', 'skills'],
   ['.dsh', 'skills'],
   ['.zcode', 'skills'],
+  ['.qoder', 'skills'],
+  ['.pi', 'skills'],
 ];
 
 /**
@@ -136,6 +138,9 @@ export function getSkillSearchRoots(
     { dir: path.join(home, '.cursor', 'skills'), source: '~/.cursor/skills', scope: 'global' },
     { dir: path.join(home, '.dsh', 'skills'), source: '~/.dsh/skills', scope: 'global' },
     { dir: path.join(home, '.zcode', 'skills'), source: '~/.zcode/skills', scope: 'global' },
+    { dir: path.join(home, '.qoder', 'skills'), source: '~/.qoder/skills', scope: 'global' },
+    { dir: path.join(home, '.qoder-cn', 'skills'), source: '~/.qoder-cn/skills', scope: 'global' },
+    { dir: path.join(home, '.pi', 'agent', 'skills'), source: '~/.pi/agent/skills', scope: 'global' },
     { dir: path.join(home, '.config', 'opencode', 'skills'), source: '~/.config/opencode/skills', scope: 'global' },
     { dir: path.join(home, '.gemini', 'antigravity', 'skills'), source: '~/.gemini/antigravity/skills', scope: 'global' },
   ];

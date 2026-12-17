@@ -13,6 +13,7 @@ import {
 } from './base.js';
 
 export class ClaudeCodeAdapter implements SessionAdapter {
+  readonly id = 'claude-code';
   readonly name = 'Claude Code';
 
   collect(sinceMs: number): SessionRecord[] {

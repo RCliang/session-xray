@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import type { SessionRecord, ToolCallRecord } from '../types.js';
@@ -12,30 +13,209 @@ import {
   walkFiles,
 } from './base.js';
 
+interface SqliteStatement {
+  all(...params: unknown[]): Record<string, unknown>[];
+}
+
+interface SqliteDatabase {
+  prepare(sql: string): SqliteStatement;
+  close(): void;
+}
+
+interface SqliteModule {
+  DatabaseSync?: new (path: string, opts?: { readOnly?: boolean }) => SqliteDatabase;
+}
+
 /**
- * Adapter for ZCode (zai-org/ZCode) local session & execution logs under ~/.zcode/
+ * Adapter for ZCode (zai-org/ZCode) local sessions under ~/.zcode/:
+ *  1. Primary: ~/.zcode/cli/db/db.sqlite (via Node >=22.5 built-in node:sqlite, zero external deps)
+ *  2. Fallback: legacy JSONL / session JSON files under ~/.zcode/ (excluding runtime cli/log/)
  */
 export class ZCodeAdapter implements SessionAdapter {
+  readonly id = 'zcode';
   readonly name = 'ZCode';
 
   collect(sinceMs: number): SessionRecord[] {
     const zcodeHome = process.env.ZCODE_HOME || path.join(os.homedir(), '.zcode');
+    const sqliteSessions = this.collectFromSqlite(zcodeHome, sinceMs);
+    if (sqliteSessions.length > 0) {
+      return sqliteSessions;
+    }
+
     const files = walkFiles(
       zcodeHome,
-      (f) => f.endsWith('.jsonl') || (f.endsWith('.json') && f.includes('session')),
+      (f) => {
+        const norm = f.replace(/\\/g, '/').toLowerCase();
+        if (norm.includes('/cli/log/') || norm.includes('/backup/')) return false;
+        return norm.endsWith('.jsonl') || (norm.endsWith('.json') && norm.includes('session'));
+      },
       sinceMs,
       5,
     );
 
     const sessions: SessionRecord[] = [];
     for (const file of files) {
-      const rec = this.parseFile(file, sinceMs);
+      const rec = this.parseJsonFile(file, sinceMs);
       if (rec) sessions.push(rec);
     }
     return sessions;
   }
 
-  private parseFile(filePath: string, sinceMs: number): SessionRecord | null {
+  private collectFromSqlite(zcodeHome: string, sinceMs: number): SessionRecord[] {
+    const dbPath = path.join(zcodeHome, 'cli', 'db', 'db.sqlite');
+    if (!fs.existsSync(dbPath)) return [];
+
+    let DatabaseSync: SqliteModule['DatabaseSync'];
+    try {
+      const req = createRequire(import.meta.url);
+      const sqliteMod = req('node:sqlite') as SqliteModule;
+      DatabaseSync = sqliteMod.DatabaseSync;
+    } catch {
+      return [];
+    }
+    if (!DatabaseSync) return [];
+
+    let db: SqliteDatabase | undefined;
+    try {
+      db = new DatabaseSync(dbPath, { readOnly: true });
+
+      const sessionRows = db
+        .prepare(
+          `SELECT id, directory, path, time_created, time_updated
+           FROM session
+           WHERE COALESCE(time_updated, time_created, 0) >= ?
+           ORDER BY COALESCE(time_updated, time_created, 0) DESC`,
+        )
+        .all(sinceMs);
+
+      if (sessionRows.length === 0) return [];
+
+      const turnStmt = db.prepare(
+        `SELECT COUNT(*) AS turns,
+                COALESCE(SUM(input_tokens), 0) AS input_tokens,
+                COALESCE(SUM(output_tokens), 0) AS output_tokens,
+                COALESCE(SUM(cache_read_input_tokens), 0) AS cache_read_tokens,
+                COALESCE(SUM(cache_creation_input_tokens), 0) AS cache_creation_tokens,
+                MIN(started_at) AS first_turn_at,
+                MAX(COALESCE(completed_at, started_at)) AS last_turn_at
+         FROM turn_usage
+         WHERE session_id = ?`,
+      );
+
+      const toolStmt = db.prepare(
+        `SELECT tool_name, started_at, output_bytes, stdout_bytes, stderr_bytes
+         FROM tool_usage
+         WHERE session_id = ?
+         ORDER BY started_at ASC`,
+      );
+
+      const skillPartStmt = db.prepare(
+        `SELECT data FROM part
+         WHERE session_id = ? AND data LIKE '%SKILL.md%'
+         LIMIT 50`,
+      );
+
+      const sessions: SessionRecord[] = [];
+
+      for (const row of sessionRows) {
+        const sid = String(row.id || '');
+        if (!sid) continue;
+
+        const turnAgg = turnStmt.all(sid)[0] || {};
+        const turns = Number(turnAgg.turns || 0);
+        const toolRows = toolStmt.all(sid);
+        if (turns === 0 && toolRows.length === 0) continue;
+
+        const inputTokens =
+          Number(turnAgg.input_tokens || 0) + Number(turnAgg.cache_creation_tokens || 0);
+        const outputTokens = Number(turnAgg.output_tokens || 0);
+        const cacheReadTokens = Number(turnAgg.cache_read_tokens || 0);
+
+        const startedMs = Number(row.time_created || turnAgg.first_turn_at || Date.now());
+        const endedMs = Number(row.time_updated || turnAgg.last_turn_at || startedMs);
+        const startedAt = new Date(startedMs).toISOString();
+        const endedAt = new Date(endedMs).toISOString();
+
+        const rawDir = String(row.directory || row.path || '');
+        const project = rawDir ? path.basename(rawDir) : undefined;
+
+        const skillsSet = new Set<string>();
+        const mcpsSet = new Set<string>();
+        const toolCalls: ToolCallRecord[] = [];
+        const effectiveTurns = Math.max(1, turns);
+
+        for (let i = 0; i < toolRows.length; i++) {
+          const t = toolRows[i];
+          const toolName = String(t.tool_name || 'tool');
+          const mcpServer = extractMcpServer(toolName);
+          if (mcpServer) mcpsSet.add(mcpServer);
+
+          const outBytes =
+            Number(t.output_bytes || 0) ||
+            Number(t.stdout_bytes || 0) + Number(t.stderr_bytes || 0);
+          const outTokens = Math.ceil(outBytes / 3.5);
+          const turnIndex = Math.min(
+            effectiveTurns,
+            Math.max(1, Math.ceil(((i + 1) / Math.max(1, toolRows.length)) * effectiveTurns)),
+          );
+          const toolTs = Number(t.started_at || startedMs);
+
+          toolCalls.push({
+            toolName,
+            mcpServer,
+            inputPreview: '',
+            outputChars: outBytes,
+            outputTokens: outTokens,
+            turnIndex,
+            timestamp: new Date(toolTs).toISOString(),
+            remainingTurns: 1,
+            compoundTokens: 0,
+          });
+        }
+
+        try {
+          const skillParts = skillPartStmt.all(sid);
+          for (const sp of skillParts) {
+            const dataStr = typeof sp.data === 'string' ? sp.data : '';
+            const hit = extractSkillFromPath(dataStr);
+            if (hit) skillsSet.add(hit);
+          }
+        } catch {
+          // Ignore if part table query fails
+        }
+
+        finalizeToolCalls(toolCalls, effectiveTurns);
+
+        sessions.push({
+          id: sid.slice(0, 14),
+          agent: this.name,
+          project,
+          startedAt,
+          endedAt,
+          turns: effectiveTurns,
+          inputTokens,
+          outputTokens,
+          cacheReadTokens,
+          toolCalls,
+          skillsTriggered: [...skillsSet],
+          mcpsTriggered: [...mcpsSet],
+          sourceFile: dbPath,
+        });
+      }
+
+      return sessions;
+    } catch {
+      return [];
+    } finally {
+      try {
+        db?.close();
+      } catch {
+        // Ignore close error
+      }
+    }
+  }
+
+  private parseJsonFile(filePath: string, sinceMs: number): SessionRecord | null {
     let raw: string;
     try {
       raw = fs.readFileSync(filePath, 'utf-8');

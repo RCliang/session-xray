@@ -19,6 +19,11 @@ export function scanConfiguredMcps(workspaceOrPaths: string | string[]): McpServ
   const targets: McpConfigTarget[] = [
     { filePath: path.join(home, '.claude.json'), source: 'Claude Code (~/.claude.json)', format: 'json' },
     { filePath: path.join(home, '.claude', 'settings.json'), source: 'Claude Code (~/.claude/settings.json)', format: 'json' },
+    ...(process.platform === 'darwin'
+      ? [{ filePath: path.join(home, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json'), source: 'Claude Desktop (macOS)', format: 'json' as const }]
+      : process.env.APPDATA
+        ? [{ filePath: path.join(process.env.APPDATA, 'Claude', 'claude_desktop_config.json'), source: 'Claude Desktop (Windows)', format: 'json' as const }]
+        : []),
     { filePath: path.join(home, '.cursor', 'mcp.json'), source: 'Cursor (~/.cursor/mcp.json)', format: 'json' },
     { filePath: path.join(home, '.codex', 'config.toml'), source: 'Codex (~/.codex/config.toml)', format: 'toml' },
     { filePath: path.join(home, '.gemini', 'antigravity', 'mcp_config.json'), source: 'Antigravity', format: 'json' },

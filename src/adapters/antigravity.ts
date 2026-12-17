@@ -13,6 +13,7 @@ import {
 } from './base.js';
 
 export class AntigravityAdapter implements SessionAdapter {
+  readonly id = 'antigravity';
   readonly name = 'Antigravity';
 
   collect(sinceMs: number): SessionRecord[] {
@@ -51,10 +52,12 @@ export class AntigravityAdapter implements SessionAdapter {
     let turns = 0;
     let inputTokens = 0;
     let outputTokens = 0;
+    let cacheReadTokens = 0;
 
     const skillsSet = new Set<string>();
     const mcpsSet = new Set<string>();
     const toolCalls: ToolCallRecord[] = [];
+    const pendingGenericQueue: ToolCallRecord[] = [];
 
     for (const line of lines) {
       let obj: Record<string, unknown>;
@@ -64,16 +67,86 @@ export class AntigravityAdapter implements SessionAdapter {
         continue;
       }
 
-      const ts = typeof obj.timestamp === 'string' ? obj.timestamp : '';
+      const ts =
+        typeof obj.created_at === 'string'
+          ? obj.created_at
+          : typeof obj.timestamp === 'string'
+            ? obj.timestamp
+            : '';
       if (ts) {
         if (!startedAt) startedAt = ts;
         endedAt = ts;
       }
 
-      const rawLine = line;
-      const skillHit = extractSkillFromPath(rawLine);
-      if (skillHit) skillsSet.add(skillHit);
+      const stepType = String(obj.type || '').toUpperCase();
 
+      // Current Antigravity transcript.jsonl format: USER_INPUT / PLANNER_RESPONSE / GENERIC
+      if (stepType === 'USER_INPUT') {
+        const text = typeof obj.content === 'string' ? obj.content : JSON.stringify(obj.content ?? '');
+        const userReqMatch = text.match(/<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/i);
+        const cleanUserText = userReqMatch ? userReqMatch[1] : text;
+        const slash = extractSlashSkill(cleanUserText);
+        if (slash) skillsSet.add(slash);
+        const pathSkill = extractSkillFromPath(cleanUserText);
+        if (pathSkill) skillsSet.add(pathSkill);
+        continue;
+      }
+
+      if (stepType === 'PLANNER_RESPONSE') {
+        turns++;
+        const inTok = typeof obj.input_tokens === 'number' ? obj.input_tokens : 0;
+        const outTok = typeof obj.output_tokens === 'number' ? obj.output_tokens : 0;
+        const cacheTok = typeof obj.cache_read_tokens === 'number' ? obj.cache_read_tokens : 0;
+        inputTokens += inTok;
+        outputTokens += outTok;
+        cacheReadTokens += cacheTok;
+
+        if (Array.isArray(obj.tool_calls)) {
+          for (const rawCall of obj.tool_calls) {
+            if (!rawCall || typeof rawCall !== 'object') continue;
+            const call = rawCall as Record<string, unknown>;
+            const toolName = String(call.name || 'unknown');
+            const argsStr =
+              typeof call.args === 'string' ? call.args : JSON.stringify(call.args ?? {});
+
+            const mcpServer = extractMcpServer(toolName);
+            if (mcpServer) mcpsSet.add(mcpServer);
+
+            const skillTriggered = extractSkillFromPath(argsStr);
+            if (skillTriggered) skillsSet.add(skillTriggered);
+
+            const tc: ToolCallRecord = {
+              toolName,
+              mcpServer,
+              skillTriggered,
+              inputPreview: argsStr.slice(0, 140),
+              outputChars: 0,
+              outputTokens: 0,
+              turnIndex: turns,
+              timestamp: ts || endedAt,
+              remainingTurns: 1,
+              compoundTokens: 0,
+            };
+            toolCalls.push(tc);
+            pendingGenericQueue.push(tc);
+          }
+        }
+        continue;
+      }
+
+      if (stepType === 'GENERIC') {
+        const outStr =
+          typeof obj.content === 'string' ? obj.content : JSON.stringify(obj.content ?? '');
+        const outTok = estimateTokens(outStr);
+        const pending = pendingGenericQueue.shift();
+        if (pending) {
+          pending.outputChars = outStr.length;
+          pending.outputTokens = outTok;
+        }
+        continue;
+      }
+
+      // Legacy fallback format (role: assistant / user / tool)
       const role = String(obj.role || obj.type || '').toLowerCase();
       if (role === 'assistant' || role === 'model') {
         turns++;
@@ -83,6 +156,8 @@ export class AntigravityAdapter implements SessionAdapter {
         inputTokens += estimateTokens(text);
         const slash = extractSlashSkill(text);
         if (slash) skillsSet.add(slash);
+        const pathSkill = extractSkillFromPath(text);
+        if (pathSkill) skillsSet.add(pathSkill);
       }
 
       const toolName =
@@ -99,12 +174,14 @@ export class AntigravityAdapter implements SessionAdapter {
         const inputStr = JSON.stringify(obj.args ?? obj.input ?? {});
         const outputStr = JSON.stringify(obj.result ?? obj.output ?? '');
         const outTok = estimateTokens(outputStr);
+        const skillTriggered = extractSkillFromPath(inputStr);
+        if (skillTriggered) skillsSet.add(skillTriggered);
         inputTokens += outTok;
 
         toolCalls.push({
           toolName,
           mcpServer,
-          skillTriggered: extractSkillFromPath(inputStr),
+          skillTriggered,
           inputPreview: inputStr.slice(0, 140),
           outputChars: outputStr.length,
           outputTokens: outTok,
@@ -131,7 +208,7 @@ export class AntigravityAdapter implements SessionAdapter {
       turns: effectiveTurns,
       inputTokens,
       outputTokens,
-      cacheReadTokens: 0,
+      cacheReadTokens,
       toolCalls,
       skillsTriggered: [...skillsSet],
       mcpsTriggered: [...mcpsSet],

@@ -13,12 +13,15 @@ import {
   walkFiles,
 } from './base.js';
 
+const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd]);
+
 /**
  * Adapter for DeepSeek Harness (DSH) session logs:
  *   $DSH_HOME/sessions/--<normalized-cwd>--/<session-id>/session*.jsonl(.zstd)
- * Uses Node.js >=22.15 built-in zlib.zstdDecompressSync when available (zero external deps).
+ * Supports multi-frame concatenated zstd streams using Node.js >=22.15 built-in zlib.zstdDecompressSync.
  */
 export class DshAdapter implements SessionAdapter {
+  readonly id = 'dsh';
   readonly name = 'DSH';
 
   collect(sinceMs: number): SessionRecord[] {
@@ -46,7 +49,7 @@ export class DshAdapter implements SessionAdapter {
           .zstdDecompressSync;
         if (typeof zstdFn !== 'function') return null;
         const compressed = fs.readFileSync(filePath);
-        return zstdFn(compressed).toString('utf-8');
+        return decompressMultiFrameZstd(compressed, zstdFn);
       }
       return fs.readFileSync(filePath, 'utf-8');
     } catch {
@@ -62,8 +65,8 @@ export class DshAdapter implements SessionAdapter {
     if (lines.length === 0) return null;
 
     const sessionDir = path.dirname(filePath);
-    const sessionId = path.basename(sessionDir);
-    const projectSlug = path.basename(path.dirname(sessionDir)).replace(/^--|--$/g, '');
+    let sessionId = path.basename(sessionDir);
+    let projectSlug = path.basename(path.dirname(sessionDir)).replace(/^--|--$/g, '');
 
     let startedAt = '';
     let endedAt = '';
@@ -85,35 +88,115 @@ export class DshAdapter implements SessionAdapter {
         continue;
       }
 
-      const ts = typeof obj.timestamp === 'string' ? obj.timestamp : '';
+      const rawTs = obj.timestamp ?? obj.time ?? obj.createdAt;
+      const ts =
+        typeof rawTs === 'string'
+          ? rawTs
+          : typeof rawTs === 'number' && rawTs > 0
+            ? new Date(rawTs).toISOString()
+            : '';
       if (ts) {
         if (!startedAt) startedAt = ts;
         endedAt = ts;
       }
 
-      const skillHit = extractSkillFromPath(line);
-      if (skillHit) skillsSet.add(skillHit);
-
       const eventType = String(obj.type || obj.event || '').toLowerCase();
-      const payload = (obj.data || obj.payload || obj.message || obj) as Record<string, unknown>;
-      const role = String(payload.role || obj.role || '').toLowerCase();
 
-      if (role === 'assistant' || eventType.includes('assistant')) {
-        turns++;
-        const usage = (payload.usage || obj.usage) as Record<string, number> | undefined;
-        if (usage) {
-          inputTokens += usage.input_tokens || usage.prompt_tokens || 0;
-          outputTokens += usage.output_tokens || usage.completion_tokens || 0;
-          cacheReadTokens += usage.cache_read_input_tokens || usage.prompt_cache_hit_tokens || 0;
+      if (eventType === 'session') {
+        if (typeof obj.id === 'string') sessionId = obj.id;
+        if (typeof obj.cwd === 'string' && obj.cwd.trim()) {
+          projectSlug = path.basename(obj.cwd);
         }
-        const calls = (payload.tool_calls || payload.toolCalls) as
-          | Record<string, unknown>[]
-          | undefined;
+        continue;
+      }
+
+      // Skip system prompt & request header so available-skill listings aren't counted as triggered
+      if (
+        eventType === 'system/message' ||
+        eventType === 'request/header' ||
+        eventType === 'request/context' ||
+        eventType === 'session/title-llm-request'
+      ) {
+        continue;
+      }
+
+      const data = (obj.data || obj.payload || obj) as Record<string, unknown>;
+      const msg = (data.message || obj.message || data) as Record<string, unknown>;
+      const role = String(msg.role || data.role || obj.role || '').toLowerCase();
+
+      // DSH v4 explicit tool/call event
+      if (eventType === 'tool/call') {
+        const toolName = String(data.name || 'unknown');
+        const callId = String(data.callId || data.id || `${turns}-${toolCalls.length}`);
+        const argsStr =
+          typeof data.arguments === 'string'
+            ? data.arguments
+            : JSON.stringify(data.arguments ?? data.input ?? {});
+
+        const mcpServer = extractMcpServer(toolName);
+        if (mcpServer) mcpsSet.add(mcpServer);
+
+        const skillTriggered = extractSkillFromPath(argsStr);
+        if (skillTriggered) skillsSet.add(skillTriggered);
+
+        const tc: ToolCallRecord = {
+          toolName,
+          mcpServer,
+          skillTriggered,
+          inputPreview: argsStr.slice(0, 140),
+          outputChars: 0,
+          outputTokens: 0,
+          turnIndex: Math.max(1, typeof data.turn === 'number' ? data.turn : turns),
+          timestamp: ts || endedAt,
+          remainingTurns: 1,
+          compoundTokens: 0,
+        };
+        pendingTools.set(callId, tc);
+        toolCalls.push(tc);
+        continue;
+      }
+
+      // DSH v4 explicit tool/result event
+      if (eventType === 'tool/result' || role === 'tool' || eventType.includes('tool_result')) {
+        const callId = String(
+          msg.toolCallId ||
+            msg.tool_call_id ||
+            data.callId ||
+            data.toolCallId ||
+            data.tool_call_id ||
+            '',
+        );
+        const outStr = extractTextContent(msg.content ?? data.output ?? data.result ?? data.content);
+        const outTok = estimateTokens(outStr);
+        inputTokens += outTok;
+        const matched = callId ? pendingTools.get(callId) : undefined;
+        if (matched) {
+          matched.outputChars = outStr.length;
+          matched.outputTokens = outTok;
+        }
+        continue;
+      }
+
+      if (eventType === 'assistant/message' || role === 'assistant' || eventType.includes('assistant')) {
+        turns++;
+        const usage = (msg.usage || data.usage || obj.usage) as Record<string, number> | undefined;
+        if (usage) {
+          inputTokens += usage.input_tokens || usage.prompt_tokens || usage.input || 0;
+          outputTokens += usage.output_tokens || usage.completion_tokens || usage.output || 0;
+          cacheReadTokens +=
+            usage.cache_read_input_tokens || usage.prompt_cache_hit_tokens || usage.cacheRead || 0;
+        } else {
+          outputTokens += estimateTokens(extractTextContent(msg.content));
+        }
+
+        // Legacy tool_calls array (v4 emits separate tool/call events, avoid double counting)
+        const calls = (msg.tool_calls || msg.toolCalls) as Record<string, unknown>[] | undefined;
         if (Array.isArray(calls)) {
           for (const c of calls) {
             const fn = (c.function || c) as Record<string, unknown>;
             const toolName = String(fn.name || 'unknown');
             const callId = String(c.id || `${turns}-${toolCalls.length}`);
+            if (pendingTools.has(callId)) continue;
             const argsStr =
               typeof fn.arguments === 'string'
                 ? fn.arguments
@@ -121,10 +204,13 @@ export class DshAdapter implements SessionAdapter {
             const mcpServer = extractMcpServer(toolName);
             if (mcpServer) mcpsSet.add(mcpServer);
 
+            const skillTriggered = extractSkillFromPath(argsStr);
+            if (skillTriggered) skillsSet.add(skillTriggered);
+
             const tc: ToolCallRecord = {
               toolName,
               mcpServer,
-              skillTriggered: extractSkillFromPath(argsStr),
+              skillTriggered,
               inputPreview: argsStr.slice(0, 140),
               outputChars: 0,
               outputTokens: 0,
@@ -137,24 +223,13 @@ export class DshAdapter implements SessionAdapter {
             toolCalls.push(tc);
           }
         }
-      } else if (role === 'user') {
-        const text =
-          typeof payload.content === 'string'
-            ? payload.content
-            : JSON.stringify(payload.content ?? '');
+      } else if (eventType === 'user/message' || role === 'user') {
+        const text = extractTextContent(msg.content ?? data.content);
+        inputTokens += estimateTokens(text);
         const slash = extractSlashSkill(text);
         if (slash) skillsSet.add(slash);
-      } else if (role === 'tool' || eventType.includes('tool_result')) {
-        const callId = String(payload.tool_call_id || payload.call_id || '');
-        const outStr =
-          typeof payload.content === 'string'
-            ? payload.content
-            : JSON.stringify(payload.output ?? payload.result ?? payload.content ?? '');
-        const matched = callId ? pendingTools.get(callId) : undefined;
-        if (matched) {
-          matched.outputChars = outStr.length;
-          matched.outputTokens = estimateTokens(outStr);
-        }
+        const pathSkill = extractSkillFromPath(text);
+        if (pathSkill) skillsSet.add(pathSkill);
       }
     }
 
@@ -181,4 +256,48 @@ export class DshAdapter implements SessionAdapter {
       sourceFile: filePath,
     };
   }
+}
+
+function decompressMultiFrameZstd(
+  buf: Buffer,
+  decompress: (chunk: Buffer) => Buffer,
+): string | null {
+  const offsets: number[] = [];
+  let idx = 0;
+  while ((idx = buf.indexOf(ZSTD_MAGIC, idx)) !== -1) {
+    offsets.push(idx);
+    idx += 4;
+  }
+  if (offsets.length === 0) return null;
+  if (offsets.length === 1) {
+    return decompress(buf).toString('utf-8');
+  }
+
+  const parts: string[] = [];
+  for (let i = 0; i < offsets.length; i++) {
+    const start = offsets[i];
+    const end = i + 1 < offsets.length ? offsets[i + 1] : buf.length;
+    try {
+      parts.push(decompress(buf.subarray(start, end)).toString('utf-8'));
+    } catch {
+      // Skip malformed trailing frame
+    }
+  }
+  return parts.length > 0 ? parts.join('') : null;
+}
+
+function extractTextContent(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((item) => {
+        if (typeof item === 'string') return item;
+        if (item && typeof item === 'object' && typeof (item as Record<string, unknown>).text === 'string') {
+          return (item as Record<string, unknown>).text as string;
+        }
+        return JSON.stringify(item ?? '');
+      })
+      .join('\n');
+  }
+  return content ? JSON.stringify(content) : '';
 }

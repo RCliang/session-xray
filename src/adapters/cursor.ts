@@ -17,6 +17,7 @@ import {
  *   ~/.cursor/projects/<path-encoded-slug>/agent-transcripts/*.jsonl
  */
 export class CursorAdapter implements SessionAdapter {
+  readonly id = 'cursor';
   readonly name = 'Cursor';
 
   collect(sinceMs: number): SessionRecord[] {

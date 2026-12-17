@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { SessionRecord, ToolCallRecord } from '../types.js';
 
 export interface SessionAdapter {
+  readonly id: string;
   readonly name: string;
   collect(sinceMs: number): SessionRecord[];
 }
